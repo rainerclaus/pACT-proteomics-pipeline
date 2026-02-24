@@ -66,7 +66,6 @@ suppressPackageStartupMessages({
   library(survminer)
   library(ggalluvial)
   library(glmnet)
-  library(igraph)
 })
 
 # Global random seed for reproducibility of UMAP, CCP, NMF, and permutation tests.
@@ -489,6 +488,29 @@ filter_export <- filter_df %>% left_join(protein_annot, by = "ProteinID")
 write.csv(filter_export,
           file.path(OUTDIR, "3_protein_filter_classification.csv"),
           row.names = FALSE)
+
+# ---- 3.2  Detection rate scatter: normal vs. tumor ----
+# Each point is one protein; colour indicates whether it passed filtering.
+# Dashed lines mark the MIN_PRESENCE_PER_PROTEIN threshold on each axis.
+filter_df <- tibble(
+  ProteinID    = rownames(expr_a),
+  Rate_normal  = present_by_group[["normal"]],
+  Rate_tumor   = present_by_group[["tumor"]],
+  Passed       = keep_protein
+)
+
+print(
+  ggplot(filter_df, aes(x = Rate_normal, y = Rate_tumor, color = Passed)) +
+    geom_point(size = 0.8, alpha = 0.5) +
+    geom_vline(xintercept = MIN_PRESENCE_PER_PROTEIN, linetype = "dashed", color = "grey30") +
+    geom_hline(yintercept = MIN_PRESENCE_PER_PROTEIN, linetype = "dashed", color = "grey30") +
+    scale_color_manual(values = c("TRUE" = "steelblue", "FALSE" = "grey70"),
+                       labels = c("TRUE" = "Retained", "FALSE" = "Removed")) +
+    theme_minimal() +
+    labs(title = "Per-protein detection rate: normal vs. tumor",
+         x = "Detection rate (normal)", y = "Detection rate (tumor)",
+         color = NULL)
+)
 
 # ---- 3.3  Detection rate histograms per group ----
 # Overlay the distribution of detection rates for each group,
@@ -994,7 +1016,7 @@ print(
 # Violin + jitter plot for a user-specified protein of interest.
 # When multiple rows match the same SYMBOL, the one with the
 # smallest adjusted p-value is selected.
-PROT_OF_INTEREST <- "DICER1"
+PROT_OF_INTEREST <- "SF-1"
 
 # Create a plain data.frame copy to avoid issues with Rle/S4 column types
 # that limma's topTable may produce, which can cause problems with dplyr.
@@ -1041,7 +1063,7 @@ print(
       legend.position = "none",
       plot.title = element_text(hjust = 0.5, vjust = -0.5, size = 11)
     ) +
-    labs(title = PROT_OF_INTEREST, x = "", y = "Abundance (log2)")
+    labs(title = PROT_OF_INTEREST, x = "", y = "Expression (model scale)")
 )
 
 # ==========================================================
@@ -1116,7 +1138,7 @@ write.csv(
     n   = c(length(universe_symbols), length(up_symbols), length(down_symbols),
             length(universe_entrez), length(up_entrez), length(down_entrez))
   ),
-  file.path("ORA_mapping_counts.csv"),
+  file.path(OUTDIR, "ORA_mapping_counts.csv"),
   row.names = FALSE
 )
 
@@ -1143,12 +1165,12 @@ go_down_bp <- run_enrichGO(down_symbols, universe_symbols, ont = "BP")
 
 # Save tables
 if (!is.null(go_up_bp) && nrow(as.data.frame(go_up_bp)) > 0) {
-  write.csv(as.data.frame(go_up_bp), file.path("GO_BP_UP.csv"), row.names = FALSE)
+  write.csv(as.data.frame(go_up_bp), file.path(OUTDIR, "GO_BP_UP.csv"), row.names = FALSE)
   print(dotplot(go_up_bp, showCategory = 20) + ggtitle("GO BP ORA (UP)"))
 } else message("No significant GO BP enrichment for UP at current cutoffs.")
 
 if (!is.null(go_down_bp) && nrow(as.data.frame(go_down_bp)) > 0) {
-  write.csv(as.data.frame(go_down_bp), file.path("GO_BP_DOWN.csv"), row.names = FALSE)
+  write.csv(as.data.frame(go_down_bp), file.path(OUTDIR, "GO_BP_DOWN.csv"), row.names = FALSE)
   print(dotplot(go_down_bp, showCategory = 20) + ggtitle("GO BP ORA (DOWN)"))
 } else message("No significant GO BP enrichment for DOWN at current cutoffs.")
 
@@ -1179,7 +1201,7 @@ if (!is.null(kegg_up) && nrow(as.data.frame(kegg_up)) > 0) {
 } else message("No significant KEGG enrichment for UP at current cutoffs.")
 
 if (!is.null(kegg_down) && nrow(as.data.frame(kegg_down)) > 0) {
-  write.csv(as.data.frame(kegg_down), file.path("KEGG_DOWN.csv"), row.names = FALSE)
+  write.csv(as.data.frame(kegg_down), file.path(OUTDIR, "KEGG_DOWN.csv"), row.names = FALSE)
   print(dotplot(kegg_down, showCategory = 20) + ggtitle("KEGG ORA (DOWN)"))
 } else message("No significant KEGG enrichment for DOWN at current cutoffs.")
 
@@ -1202,14 +1224,14 @@ reactome_up   <- run_enrichReactome(up_entrez,   universe_entrez)
 reactome_down <- run_enrichReactome(down_entrez, universe_entrez)
 
 if (!is.null(reactome_up) && nrow(as.data.frame(reactome_up)) > 0) {
-  write.csv(as.data.frame(reactome_up), file.path("Reactome_UP.csv"), row.names = FALSE)
+  write.csv(as.data.frame(reactome_up), file.path(OUTDIR, "Reactome_UP.csv"), row.names = FALSE)
   print(dotplot(reactome_up, showCategory = 20) + ggtitle("Reactome ORA (UP)"))
   # Optional network visualization (can be heavy):
   # print(emapplot(reactome_up))
 } else message("No significant Reactome enrichment for UP at current cutoffs.")
 
 if (!is.null(reactome_down) && nrow(as.data.frame(reactome_down)) > 0) {
-  write.csv(as.data.frame(reactome_down), file.path("Reactome_DOWN.csv"), row.names = FALSE)
+  write.csv(as.data.frame(reactome_down), file.path(OUTDIR, "Reactome_DOWN.csv"), row.names = FALSE)
   print(dotplot(reactome_down, showCategory = 20) + ggtitle("Reactome ORA (DOWN)"))
   # Optional:
   # print(emapplot(reactome_down))
@@ -1290,7 +1312,7 @@ gsea_hallmark <- tryCatch({
 
 if (!is.null(gsea_hallmark) && nrow(as.data.frame(gsea_hallmark)) > 0) {
   write.csv(as.data.frame(gsea_hallmark),
-            file.path("GSEA_Hallmark_tumor_vs_normal.csv"),
+            file.path(OUTDIR, "GSEA_Hallmark_tumor_vs_normal.csv"),
             row.names = FALSE)
   print(dotplot(gsea_hallmark, showCategory = 20, split = ".sign") +
           facet_grid(~ .sign) +
@@ -1352,195 +1374,7 @@ if (!is.null(gsea_c6) && nrow(as.data.frame(gsea_c6)) > 0) {
   message("No significant C6 oncogenic GSEA results (tumor vs normal).")
 }
 
-# ---- 6.7.3  Reactome GSEA (ranked gene list, tumor vs normal) ----
-# Reactome GSEA uses the full ranked gene list (moderated t-statistic)
-# rather than discrete UP/DOWN lists.  This is more powerful than the
-# Reactome ORA in Section 6.6 because it uses quantitative information
-# from ALL measured proteins, not just those passing the logFC/FDR cutoff.
-# Reactome's manually curated, hierarchically organised pathways provide
-# fine-grained mechanistic resolution across metabolism, immune signalling,
-# DNA repair, cell cycle, and signal transduction.
-#
-# Requires ENTREZ IDs (ReactomePA::gsePathway).
-
-# Map SYMBOL-ranked geneList to ENTREZ IDs
-sym2entrez_map_tn <- clusterProfiler::bitr(
-  names(geneList_tn),
-  fromType = "SYMBOL",
-  toType   = "ENTREZID",
-  OrgDb    = org.Hs.eg.db
-)
-
-geneList_tn_entrez <- geneList_tn[sym2entrez_map_tn$SYMBOL]
-names(geneList_tn_entrez) <- sym2entrez_map_tn$ENTREZID
-
-# Deduplicate: keep the entry with largest absolute statistic per ENTREZ ID
-ord_tn_e <- order(abs(geneList_tn_entrez), decreasing = TRUE)
-geneList_tn_entrez <- geneList_tn_entrez[ord_tn_e]
-geneList_tn_entrez <- geneList_tn_entrez[!duplicated(names(geneList_tn_entrez))]
-geneList_tn_entrez <- sort(geneList_tn_entrez, decreasing = TRUE)
-
-message("Reactome GSEA ranked list (ENTREZ): ", length(geneList_tn_entrez), " unique IDs")
-
-gsea_reactome_tn <- tryCatch({
-  ReactomePA::gsePathway(
-    geneList      = geneList_tn_entrez,
-    organism      = "human",
-    pAdjustMethod = "BH",
-    minGSSize     = 10,
-    maxGSSize     = 500,
-    eps           = 1e-10,
-    verbose       = FALSE
-  )
-}, error = function(e) { message("Reactome GSEA (tumor vs normal) failed: ", e$message); NULL })
-
-if (!is.null(gsea_reactome_tn) && nrow(as.data.frame(gsea_reactome_tn)) > 0) {
-  # Convert ENTREZ gene IDs in results to readable SYMBOLs
-  gsea_reactome_tn <- setReadable(gsea_reactome_tn, OrgDb = org.Hs.eg.db, keyType = "ENTREZID")
-  
-  write.csv(as.data.frame(gsea_reactome_tn),
-            file.path(OUTDIR, "GSEA_Reactome_tumor_vs_normal.csv"),
-            row.names = FALSE)
-  
-  print(dotplot(gsea_reactome_tn, showCategory = 25, split = ".sign") +
-          facet_grid(~ .sign) +
-          ggtitle("GSEA Reactome: tumor vs normal"))
-  
-  # Optional: enrichment map (network of related pathways)
-  # Useful for identifying pathway clusters (e.g., all immune-related,
-  # all metabolic, all repair pathways grouped together)
-  if (nrow(as.data.frame(gsea_reactome_tn)) >= 5) {
-    gsea_reactome_tn_pt <- pairwise_termsim(gsea_reactome_tn)
-    print(emapplot(gsea_reactome_tn_pt, showCategory = 30) +
-            ggtitle("Reactome GSEA enrichment map (tumor vs normal)"))
-  }
-} else {
-  message("No significant Reactome GSEA results (tumor vs normal).")
-}
-
-# ---- 6.7.4  C2:CP Canonical Pathways — GSEA ----
-# The C2:CP collection combines KEGG, Reactome, BioCarta, PID (NCI
-# Pathway Interaction Database), and WikiPathways into a single unified
-# set of ~2,300 canonical pathway definitions.  Running GSEA against
-# this combined collection provides the most comprehensive single-pass
-# overview of which curated biological pathways are activated or
-# suppressed in tumours, spanning:
-#   - Metabolism (glycolysis, TCA, OXPHOS, lipid, amino acid, nucleotide)
-#   - Immune signalling (cytokine, TCR, BCR, complement, interferon)
-#   - Cancer signalling (RTK, PI3K/AKT, MAPK, Wnt, Notch, Hedgehog, p53)
-#   - DNA repair (BER, NER, HR, NHEJ, MMR, Fanconi anaemia)
-#   - Cell cycle, apoptosis, autophagy, and more
-#
-# This is the recommended "one-stop" analysis for a broad functional overview.
-
-c2_cp_all <- msigdbr(species = "Homo sapiens", category = "C2", subcategory = "CP")
-cp_t2g    <- c2_cp_all %>% dplyr::select(gs_name, gene_symbol)
-
-message("C2:CP canonical pathway gene sets loaded: ", dplyr::n_distinct(cp_t2g$gs_name))
-
-gsea_cp <- tryCatch({
-  clusterProfiler::GSEA(
-    geneList      = geneList_tn,
-    TERM2GENE     = cp_t2g,
-    pAdjustMethod = "BH",
-    minGSSize     = 10,
-    maxGSSize     = 500,
-    eps           = 1e-10,
-    verbose       = FALSE
-  )
-}, error = function(e) { message("GSEA C2:CP failed: ", e$message); NULL })
-
-if (!is.null(gsea_cp) && nrow(as.data.frame(gsea_cp)) > 0) {
-  write.csv(as.data.frame(gsea_cp),
-            file.path(OUTDIR, "GSEA_C2_CP_canonical_pathways_tumor_vs_normal.csv"),
-            row.names = FALSE)
-  
-  # Show top 30 (CP is large; expect many significant hits)
-  print(dotplot(gsea_cp, showCategory = 30, split = ".sign") +
-          facet_grid(~ .sign) +
-          ggtitle("GSEA C2:CP Canonical Pathways: tumor vs normal"))
-  
-  # Enrichment map for pathway clustering
-  if (nrow(as.data.frame(gsea_cp)) >= 5) {
-    gsea_cp_pt <- pairwise_termsim(gsea_cp)
-    print(emapplot(gsea_cp_pt, showCategory = 30) +
-            ggtitle("C2:CP Canonical Pathways enrichment map (tumor vs normal)"))
-  }
-  
-  # Focused sub-views for your four areas of interest:
-  # Extract results and annotate by functional category
-  cp_results <- as.data.frame(gsea_cp) %>%
-    dplyr::mutate(
-      Category = dplyr::case_when(
-        grepl("METABOL|GLYCOL|TCA|OXPHOS|FATTY|LIPID|CHOLESTEROL|AMINO_ACID|PURINE|PYRIMIDINE|PENTOSE|STEROID|BILE|PEROXISOME|CITRATE|PYRUVATE|GLUTATHIONE|XENOBIOTIC",
-              ID, ignore.case = TRUE) ~ "Metabolism",
-        grepl("IMMUNE|INTERFERON|INTERLEUKIN|CYTOKINE|TCR|BCR|COMPLEMENT|TOLL|NFkB|INFLAM|CHEMOKINE|ANTIGEN|MHC|NK_CELL|T_CELL|B_CELL|ADAPTIVE|INNATE",
-              ID, ignore.case = TRUE) ~ "Immune",
-        grepl("REPAIR|MISMATCH|EXCISION|HOMOLOG|FANCONI|NHEJ|BASE_EXCISION|NUCLEOTIDE_EXCISION|DNA_DAMAGE|CHECKPOINT|RECOMBINATION",
-              ID, ignore.case = TRUE) ~ "DNA_Repair",
-        grepl("SIGNAL|MAPK|PI3K|AKT|MTOR|RAS|WNT|NOTCH|HEDGEHOG|EGFR|ERBB|FGFR|PDGF|VEGF|IGF|TP53|P53|MYC|CELL_CYCLE|APOPTOSIS|KRAS|BRAF|JAK|STAT|HIPPO|TGF_BETA|SMAD",
-              ID, ignore.case = TRUE) ~ "Cancer_Signalling",
-        TRUE ~ "Other"
-      )
-    )
-  
-  write.csv(cp_results,
-            file.path(OUTDIR, "GSEA_C2_CP_annotated_by_category.csv"),
-            row.names = FALSE)
-  
-  # Summary: how many significant pathways per category
-  cat_summary <- cp_results %>%
-    dplyr::filter(p.adjust < 0.05) %>%
-    dplyr::group_by(Category) %>%
-    dplyr::summarise(
-      n_activated  = sum(NES > 0),
-      n_suppressed = sum(NES < 0),
-      n_total      = dplyr::n(),
-      .groups      = "drop"
-    ) %>%
-    dplyr::arrange(desc(n_total))
-  
-  message("\nC2:CP significant pathways by functional category (padj < 0.05):")
-  print(as.data.frame(cat_summary))
-  
-  # Category-specific dotplots (top 15 per category)
-  for (cat in c("Metabolism", "Immune", "DNA_Repair", "Cancer_Signalling")) {
-    cat_hits <- cp_results %>%
-      dplyr::filter(Category == cat, p.adjust < 0.05)
-    
-    if (nrow(cat_hits) >= 2) {
-      # Select top hits by |NES|
-      top_cat <- cat_hits %>%
-        dplyr::arrange(desc(abs(NES))) %>%
-        dplyr::slice_head(n = 20) %>%
-        dplyr::mutate(
-          short_name = gsub("^REACTOME_|^KEGG_|^WP_|^PID_|^BIOCARTA_", "", ID),
-          short_name = gsub("_", " ", short_name),
-          short_name = substr(short_name, 1, 55),
-          Direction  = ifelse(NES > 0, "Activated", "Suppressed")
-        )
-      
-      print(
-        ggplot(top_cat, aes(x = NES, y = reorder(short_name, NES), fill = Direction)) +
-          geom_col(alpha = 0.8) +
-          scale_fill_manual(values = c(Activated = "firebrick", Suppressed = "steelblue")) +
-          geom_vline(xintercept = 0, linetype = "solid", color = "grey30") +
-          theme_minimal() +
-          labs(title = paste0("C2:CP — ", cat, " pathways (tumor vs normal)"),
-               subtitle = paste0(nrow(cat_hits), " significant pathways in this category"),
-               x = "Normalised Enrichment Score (NES)", y = "", fill = "") +
-          theme(legend.position = "top", axis.text.y = element_text(size = 7))
-      )
-    } else {
-      message("  ", cat, ": fewer than 2 significant pathways, skipping focused plot.")
-    }
-  }
-  
-} else {
-  message("No significant C2:CP GSEA results (tumor vs normal).")
-}
-
-# ---- 6.7.5  MSigDB C2:CGP (chemical & genetic perturbations) — GSEA ----
+# ---- 6.7.4  MSigDB C2:CGP (chemical & genetic perturbations) — GSEA ----
 # Includes many cancer-derived expression signatures from specific tumour studies.
 # MSigDB C2:CGP (chemical and genetic perturbations): a large collection
 # (~3,400 sets) of expression signatures from published studies, including
@@ -1572,7 +1406,7 @@ if (!is.null(gsea_cgp) && nrow(as.data.frame(gsea_cgp)) > 0) {
   message("No significant C2:CGP GSEA results (tumor vs normal).")
 }
 
-# ---- 6.7.6  Disease Ontology (DO) enrichment — ORA ----
+# ---- 6.7.5  Disease Ontology (DO) enrichment — ORA ----
 # Tests whether DE genes are enriched for specific disease terms (ENTREZ IDs).
 ora_do_up <- tryCatch({
   DOSE::enrichDO(
@@ -1610,7 +1444,7 @@ if (!is.null(ora_do_down) && nrow(as.data.frame(ora_do_down)) > 0) {
   print(dotplot(ora_do_down, showCategory = 20) + ggtitle("Disease Ontology ORA (DOWN)"))
 } else message("No significant Disease Ontology enrichment for DOWN genes.")
 
-# ---- 6.7.7  DisGeNET (gene-disease associations) — ORA ----
+# ---- 6.7.6  DisGeNET (gene-disease associations) — ORA ----
 ora_dgn_up <- tryCatch({
   DOSE::enrichDGN(
     gene          = up_entrez,
@@ -1646,597 +1480,23 @@ if (!is.null(ora_dgn_down) && nrow(as.data.frame(ora_dgn_down)) > 0) {
 } else message("No significant DisGeNET enrichment for DOWN genes.")
 
 
-# ============================================================================
-# 6.8  LEADING EDGE ANALYSIS — Identify core pathway-driving genes and
-#      collapse redundant pathways into non-redundant functional themes
-# ============================================================================
-# The leading edge of a GSEA result is the subset of genes that contribute
-# most to the enrichment signal (those appearing before the running-sum
-# peak).  Pathways that share many leading edge genes are functionally
-# redundant; pathways with unique leading edge genes represent truly
-# distinct biology.
+# ----------------------------------------------------------
+# (Optional) UniProt → Entrez mapping via biomaRt
+# ----------------------------------------------------------
+# If protein IDs are UniProt accessions rather than gene SYMBOLs,
+# replace the sym2entrez() step with the biomaRt lookup below.
 #
-# Strategy:
-#   1. Extract leading edge gene sets from each significant GSEA result
-#   2. Compute Jaccard similarity between all pathway pairs
-#   3. Cluster pathways into non-redundant themes (Louvain community detection)
-#   4. Select a representative pathway per cluster (highest |NES|)
-#   5. Report the core genes that recur across multiple pathways
-# ============================================================================
+# suppressPackageStartupMessages({ library(biomaRt) })
+# mart <- useMart("ensembl", dataset = "hsapiens_gene_ensembl")
+# uniprot_to_entrez <- getBM(
+#   attributes = c("uniprotswissprot", "entrezgene_id"),
+#   filters    = "uniprotswissprot",
+#   values     = your_uniprot_list,
+#   mart       = mart
+# )
+# de_entrez <- unique(na.omit(uniprot_to_entrez$entrezgene_id))
+# ----------------------------------------------------------
 
-library(igraph)  # for graph-based community detection
-
-# -- Helper function: extract leading edge genes from a GSEA result object --
-extract_leading_edge <- function(gsea_obj, label_prefix = "") {
-  if (is.null(gsea_obj) || nrow(as.data.frame(gsea_obj)) == 0) return(NULL)
-  
-  df <- as.data.frame(gsea_obj) %>%
-    dplyr::filter(p.adjust < 0.05)
-  
-  if (nrow(df) == 0) return(NULL)
-  
-  # Parse the core_enrichment column (genes separated by "/")
-  le_list <- setNames(
-    strsplit(df$core_enrichment, "/"),
-    df$ID
-  )
-  
-  tibble::tibble(
-    pathway    = rep(names(le_list), lengths(le_list)),
-    gene       = unlist(le_list),
-    NES        = rep(df$NES, lengths(le_list)),
-    pvalue     = rep(df$pvalue, lengths(le_list)),
-    p.adjust   = rep(df$p.adjust, lengths(le_list)),
-    source_db  = label_prefix
-  )
-}
-
-# -- Collect leading edges from all GSEA results --
-le_hallmark   <- extract_leading_edge(gsea_hallmark,   "Hallmark")
-le_reactome   <- extract_leading_edge(gsea_reactome_tn,   "Reactome")
-le_cp         <- extract_leading_edge(gsea_cp,            "C2_CP")
-le_c6         <- extract_leading_edge(gsea_c6,         "C6_Oncogenic")
-le_cgp        <- extract_leading_edge(gsea_cgp,        "C2_CGP")
-
-le_all <- dplyr::bind_rows(le_hallmark, le_reactome, le_cp, le_c6, le_cgp) %>%
-  dplyr::filter(!is.na(pathway))
-
-message("Leading edge analysis: ", dplyr::n_distinct(le_all$pathway),
-        " significant pathways across all GSEA databases, ",
-        dplyr::n_distinct(le_all$gene), " unique leading edge genes")
-
-# ---- 6.8.1  Core recurrent genes (appear in many pathways) ----
-# Genes that drive enrichment across many pathways are the most
-# functionally important players in the tumour phenotype.
-
-gene_frequency <- le_all %>%
-  dplyr::distinct(pathway, gene) %>%
-  dplyr::count(gene, sort = TRUE, name = "n_pathways") %>%
-  dplyr::mutate(
-    pct_pathways = round(100 * n_pathways / dplyr::n_distinct(le_all$pathway), 1)
-  )
-
-# Top 50 most recurrent leading edge genes
-top_le_genes <- head(gene_frequency, 50)
-
-write.csv(gene_frequency,
-          file.path(OUTDIR, "leading_edge_gene_frequency_all_GSEA.csv"),
-          row.names = FALSE)
-
-message("\nTop 20 most recurrent leading edge genes:")
-print(as.data.frame(head(gene_frequency, 20)))
-
-# Barplot of top recurrent genes
-print(
-  ggplot(head(gene_frequency, 30),
-         aes(x = reorder(gene, n_pathways), y = n_pathways)) +
-    geom_col(fill = "steelblue", alpha = 0.8) +
-    coord_flip() +
-    theme_minimal() +
-    labs(title = "Most recurrent leading edge genes across all GSEA",
-         subtitle = "Genes driving enrichment in the most pathways",
-         x = "", y = "Number of pathways containing gene in leading edge")
-)
-
-# ---- 6.8.2  Jaccard clustering of pathways ----
-# Compute pairwise Jaccard similarity between pathway leading edge
-# gene sets, then cluster to identify non-redundant functional themes.
-
-# Build a named list: pathway -> leading edge gene vector
-le_sets <- le_all %>%
-  dplyr::distinct(pathway, gene, .keep_all = TRUE) %>%
-  split(.$pathway) %>%
-  lapply(function(x) unique(x$gene))
-
-# Only cluster if we have enough pathways
-if (length(le_sets) >= 5) {
-  
-  # Pairwise Jaccard similarity
-  pw_names <- names(le_sets)
-  n_pw     <- length(pw_names)
-  
-  # Efficient computation using matrix
-  jacc_mat <- matrix(0, nrow = n_pw, ncol = n_pw,
-                     dimnames = list(pw_names, pw_names))
-  
-  for (i in seq_len(n_pw - 1)) {
-    for (j in (i + 1):n_pw) {
-      inter <- length(intersect(le_sets[[i]], le_sets[[j]]))
-      union <- length(union(le_sets[[i]], le_sets[[j]]))
-      jval  <- if (union > 0) inter / union else 0
-      jacc_mat[i, j] <- jval
-      jacc_mat[j, i] <- jval
-    }
-  }
-  diag(jacc_mat) <- 1
-  
-  # Build graph: connect pathways with Jaccard > threshold
-  jacc_threshold <- 0.15  # moderate overlap
-  adj_mat <- jacc_mat
-  adj_mat[adj_mat < jacc_threshold] <- 0
-  
-  g <- igraph::graph_from_adjacency_matrix(adj_mat, mode = "undirected",
-                                           weighted = TRUE, diag = FALSE)
-  
-  # Community detection (Louvain)
-  set.seed(42)
-  communities <- igraph::cluster_louvain(g)
-  
-  # Assign clusters
-  pathway_clusters <- tibble::tibble(
-    pathway = pw_names,
-    cluster = igraph::membership(communities)
-  )
-  
-  # Merge with NES info to pick representatives
-  pathway_info <- le_all %>%
-    dplyr::distinct(pathway, NES, p.adjust, source_db)
-  
-  pathway_clusters <- pathway_clusters %>%
-    dplyr::left_join(pathway_info, by = "pathway") %>%
-    dplyr::group_by(cluster) %>%
-    dplyr::mutate(
-      cluster_size   = dplyr::n(),
-      # Representative = pathway with highest |NES| in cluster
-      is_representative = abs(NES) == max(abs(NES))
-    ) %>%
-    dplyr::ungroup() %>%
-    dplyr::arrange(cluster, desc(abs(NES)))
-  
-  # Handle ties: keep only one representative per cluster
-  representatives <- pathway_clusters %>%
-    dplyr::group_by(cluster) %>%
-    dplyr::slice_max(abs(NES), n = 1, with_ties = FALSE) %>%
-    dplyr::ungroup()
-  
-  write.csv(pathway_clusters,
-            file.path(OUTDIR, "leading_edge_pathway_clusters.csv"),
-            row.names = FALSE)
-  write.csv(representatives,
-            file.path(OUTDIR, "leading_edge_representative_pathways.csv"),
-            row.names = FALSE)
-  
-  message("\n", n_pw, " significant pathways collapsed into ",
-          max(pathway_clusters$cluster), " non-redundant functional themes")
-  message("Representative pathways (1 per cluster):")
-  print(as.data.frame(representatives %>%
-                        dplyr::select(cluster, pathway, NES, p.adjust, source_db, cluster_size) %>%
-                        dplyr::arrange(desc(abs(NES)))))
-  
-  # Dotplot of representative pathways
-  rep_plot_df <- representatives %>%
-    dplyr::mutate(
-      short_name = gsub("^REACTOME_|^KEGG_|^WP_|^PID_|^BIOCARTA_|^HALLMARK_", "", pathway),
-      short_name = gsub("_", " ", short_name),
-      short_name = substr(short_name, 1, 55),
-      Direction  = ifelse(NES > 0, "Activated", "Suppressed")
-    )
-  
-  print(
-    ggplot(rep_plot_df,
-           aes(x = NES, y = reorder(short_name, NES),
-               fill = Direction, size = cluster_size)) +
-      geom_point(shape = 21, alpha = 0.8) +
-      scale_fill_manual(values = c(Activated = "firebrick", Suppressed = "steelblue")) +
-      scale_size_continuous(range = c(2, 8), name = "Pathways\nin cluster") +
-      geom_vline(xintercept = 0, linetype = "solid", color = "grey30") +
-      theme_minimal() +
-      labs(title = "Non-redundant pathway themes (tumor vs normal)",
-           subtitle = paste0(nrow(rep_plot_df), " themes from ",
-                             n_pw, " significant pathways"),
-           x = "NES of representative pathway", y = "", fill = "") +
-      theme(axis.text.y = element_text(size = 7))
-  )
-  
-} else {
-  message("Fewer than 5 significant pathways across all GSEA — skipping clustering.")
-}
-
-
-# ============================================================================
-# 6.9  MULTI-EVIDENCE CONVERGENCE SCORING
-# ============================================================================
-# Pathways significant across multiple independent databases/methods are far
-# more trustworthy than those found in a single analysis.
-#
-# Primary method:  ActivePathways (Paczkowska et al., Nature Commun. 2020)
-#   — combines p-values across sources using Brown's method (a generalisation
-#     of Fisher's method that accounts for correlation between sources).
-#   — peer-reviewed, statistically principled, citable.
-#
-# Secondary method: Composite priority score (exploratory, heuristic)
-#   — retained for interpretability; weights: convergence 40%, |NES| 30%,
-#     gene recurrence 30%. Not intended for primary publication claim.
-#
-# Reference: Paczkowska M et al. (2020) Integrative pathway enrichment
-#   analysis of multivariate omics data. Nat Commun 11:735.
-#   https://doi.org/10.1038/s41467-019-13983-9
-# ============================================================================
-
-# ---- 6.9.0  Package check ----
-if (!requireNamespace("ActivePathways", quietly = TRUE)) {
-  message("Installing ActivePathways from CRAN...")
-  install.packages("ActivePathways")
-}
-suppressPackageStartupMessages(library(ActivePathways))
-
-# ============================================================================
-# ---- 6.9.1  Collect all significant results across all analyses ----
-# ============================================================================
-
-collect_sig <- function(obj, source_label, type = "GSEA") {
-  if (is.null(obj)) return(NULL)
-  df <- as.data.frame(obj)
-  if (nrow(df) == 0) return(NULL)
-  df %>%
-    dplyr::filter(p.adjust < 0.05) %>%
-    dplyr::transmute(
-      pathway_id  = ID,
-      description = ifelse("Description" %in% names(.), Description, ID),
-      NES         = ifelse("NES" %in% names(.), NES, NA_real_),
-      p.adjust    = p.adjust,
-      source      = source_label,
-      method      = type,
-      direction   = dplyr::case_when(
-        !is.na(NES) & NES > 0 ~ "Activated",
-        !is.na(NES) & NES < 0 ~ "Suppressed",
-        TRUE                  ~ "Enriched"
-      )
-    )
-}
-
-all_sig <- dplyr::bind_rows(
-  # GSEA results — corrected variable names (see Section 6.7)
-  collect_sig(gsea_hallmark,    "Hallmark",      "GSEA"),
-  collect_sig(gsea_reactome_tn, "Reactome_GSEA", "GSEA"),
-  collect_sig(gsea_cp,          "C2_CP",         "GSEA"),
-  collect_sig(gsea_c6,          "C6_Oncogenic",  "GSEA"),
-  collect_sig(gsea_cgp,         "C2_CGP",        "GSEA"),
-  # ORA results (from Section 6.6) — corrected variable names
-  collect_sig(if (exists("go_up_bp"))      go_up_bp      else NULL, "GO_BP_UP",          "ORA"),
-  collect_sig(if (exists("go_down_bp"))    go_down_bp    else NULL, "GO_BP_DOWN",        "ORA"),
-  collect_sig(if (exists("kegg_up"))       kegg_up       else NULL, "KEGG_UP",           "ORA"),
-  collect_sig(if (exists("kegg_down"))     kegg_down     else NULL, "KEGG_DOWN",         "ORA"),
-  collect_sig(if (exists("reactome_up"))   reactome_up   else NULL, "Reactome_ORA_UP",   "ORA"),
-  collect_sig(if (exists("reactome_down")) reactome_down else NULL, "Reactome_ORA_DOWN", "ORA")
-)
-
-message("Multi-evidence convergence: ", nrow(all_sig), " significant hits across ",
-        dplyr::n_distinct(all_sig$source), " analysis sources")
-
-write.csv(all_sig,
-          file.path(OUTDIR, "all_significant_pathways_pooled.csv"),
-          row.names = FALSE)
-
-# ============================================================================
-# ---- 6.9.2  ActivePathways: statistically principled convergence ----
-# ============================================================================
-
-# ---- Build pathway × source p-value matrix from all_sig ----
-pval_wide <- all_sig %>%
-  dplyr::select(pathway_id, source, p.adjust) %>%
-  dplyr::group_by(pathway_id, source) %>%
-  dplyr::summarise(p.adjust = min(p.adjust, na.rm = TRUE), .groups = "drop") %>%
-  tidyr::pivot_wider(names_from = source, values_from = p.adjust, values_fill = 1)
-
-pval_mat <- as.matrix(pval_wide[, -1])
-rownames(pval_mat) <- pval_wide$pathway_id
-storage.mode(pval_mat) <- "numeric"
-
-# ---- Gene set union für ActivePathways (defensiv) ----
-if (!exists("h_t2g")) {
-  message("h_t2g nicht gefunden – lade Hallmark neu...")
-  h_t2g <- msigdbr::msigdbr(species = "Homo sapiens", category = "H") %>%
-    dplyr::select(gs_name, gene_symbol)
-}
-if (!exists("cp_t2g")) {
-  message("cp_t2g nicht gefunden – lade C2:CP neu...")
-  cp_t2g <- msigdbr::msigdbr(species = "Homo sapiens",
-                             category = "C2", subcategory = "CP") %>%
-    dplyr::select(gs_name, gene_symbol)
-}
-if (!exists("c6_t2g")) {
-  message("c6_t2g nicht gefunden – lade C6 neu...")
-  c6_t2g <- msigdbr::msigdbr(species = "Homo sapiens", category = "C6") %>%
-    dplyr::select(gs_name, gene_symbol)
-}
-if (!exists("cgp_t2g")) {
-  message("cgp_t2g nicht gefunden – lade C2:CGP neu...")
-  cgp_t2g <- msigdbr::msigdbr(species = "Homo sapiens",
-                              category = "C2", subcategory = "CGP") %>%
-    dplyr::select(gs_name, gene_symbol)
-}
-all_term2gene <- dplyr::bind_rows(
-  h_t2g   %>% dplyr::rename(pathway = gs_name, gene = gene_symbol),
-  cp_t2g  %>% dplyr::rename(pathway = gs_name, gene = gene_symbol),
-  c6_t2g  %>% dplyr::rename(pathway = gs_name, gene = gene_symbol),
-  cgp_t2g %>% dplyr::rename(pathway = gs_name, gene = gene_symbol)
-)
-gmt_list <- split(all_term2gene$gene, all_term2gene$pathway)
-if (exists("gsea_reactome_tn") && !is.null(gsea_reactome_tn)) {
-  reactome_genes_df <- as.data.frame(gsea_reactome_tn) %>%
-    dplyr::select(ID, core_enrichment) %>%
-    tidyr::separate_rows(core_enrichment, sep = "/")
-  reactome_gmt <- split(reactome_genes_df$core_enrichment,
-                        reactome_genes_df$ID)
-  gmt_list <- c(gmt_list, reactome_gmt)
-}
-gmt_list <- lapply(gmt_list, unique)
-message("GMT-Liste bereit: ", length(gmt_list), " Pathways aus allen Quellen")
-# ↑↑↑ Ende neuer Block ↑↑↑
-# Run ActivePathways
-pval_mat_ap <- pval_mat[rownames(pval_mat) %in% names(gmt_list), , drop = FALSE]
-message("Running ActivePathways on ", nrow(pval_mat_ap), " pathways × ",
-        ncol(pval_mat_ap), " sources...")
-ap_results <- tryCatch(
-  ActivePathways(
-    scores            = pval_mat_ap,
-    gmt               = gmt_list,
-    significant       = 0.05,
-    correction.method = "fdr",
-    merge.method      = "Brown"
-  ),
-  error = function(e) { message("ActivePathways failed: ", e$message); NULL }
-)
-if (!is.null(ap_results) && nrow(ap_results) > 0) {
-  write.csv(as.data.frame(ap_results),
-            file.path(OUTDIR, "ActivePathways_convergence_results.csv"),
-            row.names = FALSE)
-  message("ActivePathways: ", nrow(ap_results),
-          " pathways with multi-source convergence (adjusted p < 0.05)")
-  
-  # Quick overview: how many pathways supported by N sources
-  ap_df <- as.data.frame(ap_results)
-  source_count <- ap_df %>%
-    dplyr::mutate(n_sources = sapply(strsplit(as.character(overlap), ","), length)) %>%
-    dplyr::count(n_sources) %>%
-    dplyr::arrange(desc(n_sources))
-  message("Pathway support by number of sources:")
-  print(source_count)
-} else {
-  message("No ActivePathways results — proceeding with heuristic scoring only.")
-  ap_df <- NULL
-}
-
-# ============================================================================
-# ---- 6.9.3  Keyword-based biological theme mapping ----
-# ============================================================================
-
-theme_keywords <- list(
-  "PI3K/AKT/mTOR signalling" = c("PI3K", "AKT", "MTOR", "MTORC"),
-  "MAPK/RAS signalling"      = c("MAPK", "ERK", "KRAS", "RAS_", "BRAF", "MEK", "RAF_"),
-  "p53 / DNA damage"         = c("P53", "TP53", "DNA_DAMAGE", "DNA_REPAIR", "APOPTOSIS"),
-  "Cell cycle"               = c("CELL_CYCLE", "E2F", "G1_S", "G2M", "MITOTIC", "CHECKPOINT", "CDK"),
-  "MYC targets"              = c("MYC_", "_MYC"),
-  "WNT signalling"           = c("WNT", "BETA_CATENIN", "CTNNB"),
-  "Notch signalling"         = c("NOTCH"),
-  "Hedgehog signalling"      = c("HEDGEHOG", "SHH", "SMO_"),
-  "TGF-beta signalling"      = c("TGF_BETA", "TGFB", "SMAD", "BMP_SIGNALING"),
-  "Glycolysis / glucose"     = c("GLYCOL", "GLUCOSE", "GLUCONEO", "HEXOKINASE"),
-  "OXPHOS / mitochondria"    = c("OXPHOS", "OXIDATIVE_PHOSPH", "RESPIRATORY_CHAIN",
-                                 "ELECTRON_TRANSPORT", "MITOCHOND"),
-  "Fatty acid metabolism"    = c("FATTY_ACID", "LIPID", "BETA_OXIDATION", "PEROXISOME"),
-  "Cholesterol / steroid"    = c("CHOLESTEROL", "STEROID", "STEROL", "MEVALONATE"),
-  "Amino acid metabolism"    = c("AMINO_ACID", "GLUTAMINE", "SERINE", "GLYCINE_SERINE",
-                                 "BRANCHED_CHAIN"),
-  "Interferon signalling"    = c("INTERFERON", "IFN_ALPHA", "IFN_GAMMA"),
-  "Inflammatory response"    = c("INFLAMM", "NFkB", "NFKB", "TNF_", "IL6_JAK"),
-  "Complement system"        = c("COMPLEMENT"),
-  "Adaptive immunity"        = c("T_CELL", "B_CELL", "TCR", "BCR", "ANTIGEN",
-                                 "MHC", "ADAPTIVE"),
-  "Innate immunity"          = c("TOLL", "INNATE", "NK_CELL", "PATTERN_RECOGNITION"),
-  "EMT"                      = c("EPITHELIAL_MESENCHYM", "EMT"),
-  "Angiogenesis"             = c("ANGIOGEN", "VEGF"),
-  "Hypoxia"                  = c("HYPOXIA", "HIF"),
-  "DNA repair"               = c("REPAIR", "MISMATCH", "EXCISION", "HOMOLOG",
-                                 "FANCONI", "NHEJ", "RECOMBINATION"),
-  "Autophagy"                = c("AUTOPHAGY", "MITOPHAGY"),
-  "Proteasome / UPR"         = c("PROTEASOME", "UNFOLDED_PROTEIN", "UBIQUITIN")
-)
-
-assign_themes <- function(pathway_id) {
-  pid_upper <- toupper(pathway_id)
-  matched <- sapply(theme_keywords, function(kws) {
-    any(sapply(kws, function(k) grepl(k, pid_upper, fixed = TRUE)))
-  })
-  names(which(matched))
-}
-
-all_sig <- all_sig %>%
-  dplyr::mutate(themes = lapply(pathway_id, assign_themes))
-
-theme_evidence <- all_sig %>%
-  tidyr::unnest(themes) %>%
-  dplyr::rename(theme = themes)
-
-# ============================================================================
-# ---- 6.9.4  Heuristic convergence scoring (secondary/exploratory) ----
-# ============================================================================
-
-convergence <- theme_evidence %>%
-  dplyr::group_by(theme) %>%
-  dplyr::summarise(
-    n_sources          = dplyr::n_distinct(source),
-    sources            = paste(sort(unique(source)), collapse = "; "),
-    n_pathways         = dplyr::n(),
-    mean_NES           = mean(NES, na.rm = TRUE),
-    n_activated        = sum(direction == "Activated", na.rm = TRUE),
-    n_suppressed       = sum(direction == "Suppressed", na.rm = TRUE),
-    dominant_direction = ifelse(n_activated >= n_suppressed, "Activated", "Suppressed"),
-    best_padj          = min(p.adjust, na.rm = TRUE),
-    .groups = "drop"
-  ) %>%
-  dplyr::arrange(desc(n_sources), desc(n_pathways))
-
-write.csv(convergence,
-          file.path(OUTDIR, "multi_evidence_convergence_scores_heuristic.csv"),
-          row.names = FALSE)
-
-message("\nHeuristic convergence ranking (biological themes):")
-print(as.data.frame(convergence))
-
-# ============================================================================
-# ---- 6.9.5  Convergence heatmap ----
-# ============================================================================
-
-theme_source_mat <- theme_evidence %>%
-  dplyr::group_by(theme, source) %>%
-  dplyr::summarise(
-    mean_NES = mean(NES, na.rm = TRUE),
-    sig      = TRUE,
-    .groups  = "drop"
-  )
-
-row_order <- convergence$theme
-
-conv_long <- theme_source_mat %>%
-  dplyr::mutate(theme = factor(theme, levels = rev(row_order)))
-
-print(
-  ggplot(conv_long, aes(x = source, y = theme, fill = mean_NES)) +
-    geom_tile(color = "white", linewidth = 0.5) +
-    scale_fill_gradient2(low = "steelblue", mid = "white", high = "firebrick",
-                         midpoint = 0, name = "Mean NES", na.value = "grey90") +
-    theme_minimal() +
-    labs(title = "Multi-evidence convergence: biological themes × analysis sources",
-         subtitle = "Themes supported by more sources are most robust",
-         x = "", y = "") +
-    theme(axis.text.x = element_text(angle = 45, hjust = 1, size = 8),
-          axis.text.y = element_text(size = 8))
-)
-
-# ============================================================================
-# ---- 6.9.6  Combined priority ranking ----
-# ============================================================================
-# Integrates: (1) ActivePathways combined p-value [primary, citable],
-#             (2) heuristic convergence score [secondary, exploratory],
-#             (3) leading-edge gene recurrence [mechanistic depth].
-#
-# NOTE: The heuristic weights (0.4 / 0.3 / 0.3) are explicitly declared as
-# exploratory. For any publication claim, rely on the ActivePathways
-# adjusted p-value (ap_combined_padj) as the primary evidence column.
-
-if (exists("le_all") && nrow(le_all) > 0) {
-  
-  le_theme_genes <- le_all %>%
-    dplyr::mutate(themes = lapply(pathway, assign_themes)) %>%
-    tidyr::unnest(themes) %>%
-    dplyr::rename(theme = themes) %>%
-    dplyr::left_join(gene_frequency, by = "gene")
-  
-  theme_gene_importance <- le_theme_genes %>%
-    dplyr::group_by(theme) %>%
-    dplyr::summarise(
-      median_gene_recurrence = median(n_pathways, na.rm = TRUE),
-      top_genes              = paste(head(unique(gene[order(-n_pathways)]), 10),
-                                     collapse = ", "),
-      n_unique_le_genes      = dplyr::n_distinct(gene),
-      .groups = "drop"
-    )
-  
-  priority_ranking <- convergence %>%
-    dplyr::left_join(theme_gene_importance, by = "theme") %>%
-    dplyr::mutate(
-      # Heuristic composite score (exploratory — see header note)
-      priority_score_heuristic = scale(n_sources)[, 1]               * 0.4 +
-        scale(abs(mean_NES))[, 1]            * 0.3 +
-        scale(median_gene_recurrence)[, 1]   * 0.3
-    )
-  
-  # Merge ActivePathways combined p-values if available
-  if (!is.null(ap_df) && nrow(ap_df) > 0) {
-    ap_theme_pval <- ap_df %>%
-      dplyr::mutate(themes = lapply(term.id, assign_themes)) %>%
-      tidyr::unnest(themes) %>%
-      dplyr::rename(theme = themes) %>%
-      dplyr::group_by(theme) %>%
-      dplyr::summarise(
-        ap_combined_padj   = min(adjusted.p.val, na.rm = TRUE),
-        ap_n_pathways      = dplyr::n(),
-        .groups = "drop"
-      )
-    
-    priority_ranking <- priority_ranking %>%
-      dplyr::left_join(ap_theme_pval, by = "theme") %>%
-      # Primary sort: ActivePathways p-value; secondary: heuristic score
-      dplyr::arrange(ap_combined_padj, desc(priority_score_heuristic))
-  } else {
-    priority_ranking <- priority_ranking %>%
-      dplyr::mutate(ap_combined_padj = NA_real_,
-                    ap_n_pathways    = NA_integer_) %>%
-      dplyr::arrange(desc(priority_score_heuristic))
-  }
-  
-  write.csv(priority_ranking,
-            file.path(OUTDIR, "pathway_priority_ranking_final.csv"),
-            row.names = FALSE)
-  
-  message("\n========================================")
-  message("FINAL PRIORITY RANKING OF BIOLOGICAL THEMES")
-  message("Primary evidence: ActivePathways (Brown's method)")
-  message("Secondary evidence: heuristic composite score")
-  message("(tumor vs normal)")
-  message("========================================\n")
-  print(as.data.frame(priority_ranking %>%
-                        dplyr::select(theme, ap_combined_padj, ap_n_pathways,
-                                      priority_score_heuristic, n_sources,
-                                      dominant_direction, mean_NES,
-                                      n_unique_le_genes, top_genes)))
-  
-  # ---- Barplot: coloured by ActivePathways support ----
-  plot_df <- priority_ranking %>%
-    dplyr::mutate(
-      has_ap_support = !is.na(ap_combined_padj) & ap_combined_padj < 0.05,
-      label_suffix   = ifelse(has_ap_support, " ✓", "")
-    )
-  
-  print(
-    ggplot(plot_df,
-           aes(x = reorder(theme, priority_score_heuristic),
-               y = priority_score_heuristic,
-               fill = dominant_direction,
-               alpha = has_ap_support)) +
-      geom_col() +
-      scale_fill_manual(values = c(Activated = "firebrick", Suppressed = "steelblue")) +
-      scale_alpha_manual(values = c(`TRUE` = 0.9, `FALSE` = 0.45),
-                         labels = c(`TRUE`  = "ActivePathways p < 0.05",
-                                    `FALSE` = "Heuristic only"),
-                         name = "Statistical support") +
-      coord_flip() +
-      theme_minimal() +
-      labs(title    = "Priority ranking of biological themes (tumor vs normal)",
-           subtitle = paste0("Solid bars: confirmed by ActivePathways (Brown's method, FDR < 0.05)\n",
-                             "Faded bars: heuristic convergence only — treat as exploratory"),
-           x = "", y = "Heuristic priority score",
-           fill = "Dominant\ndirection") +
-      theme(axis.text.y = element_text(size = 8),
-            legend.position = "top")
-  )
-  
-} else {
-  message("Leading edge data not available; showing convergence ranking only.")
-  print(as.data.frame(convergence))
-}
 
 ############################################################
 ##                                                        ##
@@ -2444,6 +1704,7 @@ print(
 # over raw logFC because it penalises noisy measurements.  If the contrast
 # object fit3c is not available, logFC is used as a fallback.
 use_t <- exists("fit3c")
+
 if (use_t) {
   tt_acc_aca <- topTable(fit3c, coef = "ACC_vs_ACA", number = Inf, adjust = "BH", sort.by = "none") %>%
     tibble::rownames_to_column("ProteinID") %>%
@@ -2467,12 +1728,15 @@ if (use_t) {
   geneList_sym <- tt_acc_aca$stat
   names(geneList_sym) <- tt_acc_aca$SYMBOL
 }
+
 # Deduplicate: keep the entry with largest absolute statistic per SYMBOL
 ord <- order(abs(geneList_sym), decreasing = TRUE)
 geneList_sym <- geneList_sym[ord]
 geneList_sym <- geneList_sym[!duplicated(names(geneList_sym))]
+
 # Sort decreasing as required by gse* functions
 geneList_sym <- sort(geneList_sym, decreasing = TRUE)
+
 # ---- GO GSEA (BP) using SYMBOL ranks ----
 gsea_go_bp_acc_aca <- tryCatch({
   clusterProfiler::gseGO(
@@ -2483,23 +1747,24 @@ gsea_go_bp_acc_aca <- tryCatch({
     pAdjustMethod= "BH",
     minGSSize    = 10,
     maxGSSize    = 500,
-    eps          = 0,
-    nPermSimple  = 10000,
+    eps          = 1e-10,
     verbose      = FALSE
   )
 }, error = function(e) {
   message("gseGO failed: ", e$message)
   NULL
 })
+
 if (!is.null(gsea_go_bp_acc_aca) && nrow(as.data.frame(gsea_go_bp_acc_aca)) > 0) {
   write.csv(as.data.frame(gsea_go_bp_acc_aca),
-            file.path("GSEA_GO_BP_ACC_vs_ACA.csv"),
+            file.path(OUTDIR, "GSEA_GO_BP_ACC_vs_ACA.csv"),
             row.names = FALSE)
   print(dotplot(gsea_go_bp_acc_aca, showCategory = 20) +
           ggtitle("GSEA GO BP: ACC vs ACA (ranked)"))
 } else {
   message("No GO BP GSEA results (ACC vs ACA) to plot/save.")
 }
+
 # ---- Reactome GSEA requires ENTREZ IDs ----
 sym2entrez_map <- clusterProfiler::bitr(
   names(geneList_sym),
@@ -2507,14 +1772,17 @@ sym2entrez_map <- clusterProfiler::bitr(
   toType   = "ENTREZID",
   OrgDb    = org.Hs.eg.db
 )
+
 # Map SYMBOL-ranked stats to ENTREZ-ranked stats
 # Keep best (largest abs) if multiple SYMBOLs map to same ENTREZ
 geneList_entrez <- geneList_sym[sym2entrez_map$SYMBOL]
 names(geneList_entrez) <- sym2entrez_map$ENTREZID
+
 ord2 <- order(abs(geneList_entrez), decreasing = TRUE)
 geneList_entrez <- geneList_entrez[ord2]
 geneList_entrez <- geneList_entrez[!duplicated(names(geneList_entrez))]
 geneList_entrez <- sort(geneList_entrez, decreasing = TRUE)
+
 gsea_reactome_acc_aca <- tryCatch({
   ReactomePA::gsePathway(
     geneList      = geneList_entrez,
@@ -2522,20 +1790,20 @@ gsea_reactome_acc_aca <- tryCatch({
     pAdjustMethod = "BH",
     minGSSize     = 10,
     maxGSSize     = 500,
-    eps           = 0,
-    nPermSimple   = 10000,
+    eps           = 1e-10,
     verbose       = FALSE
   )
 }, error = function(e) {
   message("gsePathway failed: ", e$message)
   NULL
 })
+
 if (!is.null(gsea_reactome_acc_aca) && nrow(as.data.frame(gsea_reactome_acc_aca)) > 0) {
   # Make gene names readable
   gsea_reactome_acc_aca <- setReadable(gsea_reactome_acc_aca, OrgDb = org.Hs.eg.db, keyType = "ENTREZID")
   
   write.csv(as.data.frame(gsea_reactome_acc_aca),
-            file.path("GSEA_Reactome_ACC_vs_ACA.csv"),
+            file.path(OUTDIR, "GSEA_Reactome_ACC_vs_ACA.csv"),
             row.names = FALSE)
   
   print(dotplot(gsea_reactome_acc_aca, showCategory = 20) +
@@ -2588,7 +1856,7 @@ trend_res <- topTable(fit_trend, coef = "Ordinal", number = Inf, adjust = "BH") 
     Direction = ifelse(logFC > 0, "Increasing (ACA→ACC)", "Decreasing (ACA→ACC)")
   )
 
-write.csv(trend_res, file.path("TUMOR_trend_ACA_ACX_ACC_limma.csv"), row.names = FALSE)
+write.csv(trend_res, file.path(OUTDIR, "TUMOR_trend_ACA_ACX_ACC_limma.csv"), row.names = FALSE)
 
 # Show the strongest monotonic proteins (by FDR)
 print(trend_res %>% dplyr::select(ProteinID, SYMBOL, logFC, t, P.Value, adj.P.Val, Direction) %>% dplyr::slice_head(n = 30))
@@ -2617,332 +1885,26 @@ print(
     theme_minimal() +
     facet_wrap(~ Feature, scales = "free_y", ncol = 4) +
     labs(title = "Top monotonic proteins across ACA → ACX → ACC",
-         x = "", y = "Abundance (log2)")
+         x = "", y = "Expression (log2/model scale)")
 )
 
-# Pseudo-time analysis: project tumors onto PCs of the ACC/ACA/ACX z-score
-# matrix.  Check PCs 1-10 for a gradient between ACA -> ACX -> ACC
-# using Spearman correlation with ordinal subgroup coding.
+# Pseudo-time analysis: project tumors onto PC1 of the ACC/ACA/ACX z-score
+# matrix.  If PC1 captures the malignancy gradient, its values should correlate
+# with the ordinal subgroup coding (Spearman correlation test below).
 pca <- prcomp(t(z3), scale. = FALSE)
-pca_ve <- round(100 * summary(pca)$importance[2, 1:10], 1)
-
-# Spearman correlation for each of the first 10 PCs
-pc_gradient <- lapply(1:10, function(k) {
-  pc_vals <- pca$x[, k]
-  ct <- cor.test(pc_vals, pheno_3$Ordinal, method = "spearman")
-  tibble::tibble(
-    PC       = paste0("PC", k),
-    VarExpl  = pca_ve[k],
-    Rho      = round(ct$estimate, 3),
-    P_value  = signif(ct$p.value, 4)
-  )
-}) %>% dplyr::bind_rows() %>%
-  dplyr::mutate(
-    P_adj = p.adjust(P_value, method = "BH"),
-    Sig   = dplyr::case_when(P_adj < 0.001 ~ "***", P_adj < 0.01 ~ "**",
-                             P_adj < 0.05 ~ "*", P_adj < 0.1 ~ "+", TRUE ~ "")
-  )
-
-message("Spearman correlation: PC score vs ordinal subgroup (ACA=1, ACX=2, ACC=3)")
-print(as.data.frame(pc_gradient))
-
-# Summary bar plot: rho per PC with significance
-print(
-  ggplot(pc_gradient, aes(x = PC, y = Rho, fill = P_adj < 0.05)) +
-    geom_col(alpha = 0.8) +
-    geom_text(aes(label = paste0(Sig, "\n", VarExpl, "%")),
-              vjust = ifelse(pc_gradient$Rho >= 0, -0.3, 1.3), size = 3) +
-    scale_x_discrete(limits = paste0("PC", 1:10)) +
-    scale_fill_manual(values = c("TRUE" = "firebrick", "FALSE" = "grey60"),
-                      labels = c("TRUE" = "BH-adj p < 0.05", "FALSE" = "n.s."),
-                      name = "") +
-    geom_hline(yintercept = 0, linewidth = 0.4) +
-    theme_minimal() +
-    labs(title = "Malignancy gradient across PCs 1-10",
-         subtitle = "Spearman rho vs ordinal subgroup (ACA=1, ACX=2, ACC=3); % = variance explained",
-         x = "", y = "Spearman rho") +
-    theme(legend.position = "top")
-)
-
-# Jitter strip plot: all 10 PCs faceted, colored by subgroup
-pc_long <- as.data.frame(pca$x[, 1:10]) %>%
-  tibble::rownames_to_column("Sample") %>%
-  dplyr::left_join(pheno_3 %>% dplyr::select(.sample_id, Subgroup),
-                   by = c("Sample" = ".sample_id")) %>%
-  tidyr::pivot_longer(cols = starts_with("PC"), names_to = "PC", values_to = "Score") %>%
-  dplyr::mutate(PC = factor(PC, levels = paste0("PC", 1:10)))
-
-# Add rho + p annotation per facet
-pc_labels <- pc_gradient %>%
-  dplyr::mutate(label = paste0("rho=", Rho, " ", Sig, "\n(", VarExpl, "% var)"),
-                PC = factor(PC, levels = paste0("PC", 1:10)))
-
-print(
-  ggplot(pc_long, aes(x = Subgroup, y = Score, color = Subgroup)) +
-    geom_violin(fill = NA, linewidth = 0.4, alpha = 0.5) +
-    geom_jitter(width = 0.15, size = 1.5, alpha = 0.7) +
-    stat_summary(fun = median, geom = "crossbar", width = 0.4,
-                 linewidth = 0.5, color = "grey30") +
-    geom_text(data = pc_labels, aes(label = label),
-              x = 2, y = Inf, vjust = 1.3, hjust = 0.5,
-              inherit.aes = FALSE, size = 2.8, color = "grey30") +
-    scale_color_manual(values = c(ACA = "orange", ACX = "darkgreen", ACC = "deepskyblue")) +
-    facet_wrap(~ PC, scales = "free_y", ncol = 5) +
-    theme_minimal(base_size = 10) +
-    labs(title = "PC scores by diagnostic subgroup (ACA -> ACX -> ACC)",
-         subtitle = "Searching for malignancy gradient across first 10 PCs",
-         x = "", y = "PC score") +
-    theme(legend.position = "none",
-          strip.text = element_text(face = "bold"))
-)
-
-
-# ==========================================================
-# GRADIENT PC PROTEIN LOADINGS
-# ==========================================================
-# Extract top loading proteins for PCs with significant
-# malignancy gradient (BH-adj p < 0.05)
-
-sig_pcs <- pc_gradient %>% dplyr::filter(P_adj < 0.05)
-message("\nSignificant gradient PCs: ", paste(sig_pcs$PC, collapse = ", "))
-
-TOP_N_LOADINGS <- 30  # top proteins per direction per PC
-
-all_loadings <- list()
-
-for (i in seq_len(nrow(sig_pcs))) {
-  pc_name <- sig_pcs$PC[i]
-  pc_idx  <- as.integer(sub("PC", "", pc_name))
-  rho_dir <- sig_pcs$Rho[i]
-  
-  # Extract loadings for this PC
-  ld <- data.frame(
-    ProteinID = rownames(pca$rotation),
-    Loading   = pca$rotation[, pc_idx]
-  ) %>%
-    dplyr::left_join(protein_annot_filt, by = "ProteinID") %>%
-    dplyr::mutate(
-      SYMBOL = ifelse(!is.na(SYMBOL) & SYMBOL != "", SYMBOL, ProteinID),
-      AbsLoading = abs(Loading),
-      # Positive loading + positive rho = increases with malignancy
-      # Negative loading + positive rho = decreases with malignancy
-      # (flip if rho is negative)
-      Direction = dplyr::case_when(
-        sign(Loading) == sign(rho_dir) ~ "Increases ACA->ACC",
-        TRUE                           ~ "Decreases ACA->ACC"
-      ),
-      PC = pc_name
-    ) %>%
-    dplyr::arrange(desc(AbsLoading))
-  
-  all_loadings[[pc_name]] <- ld
-  
-  # Save full loading table
-  write.csv(ld, file.path(paste0("7.3_", pc_name, "_loadings_gradient.csv")),
-            row.names = FALSE)
-  
-  # Top proteins by direction
-  top_inc <- ld %>% dplyr::filter(Direction == "Increases ACA->ACC") %>%
-    dplyr::slice_head(n = TOP_N_LOADINGS)
-  top_dec <- ld %>% dplyr::filter(Direction == "Decreases ACA->ACC") %>%
-    dplyr::slice_head(n = TOP_N_LOADINGS)
-  top_both <- dplyr::bind_rows(top_inc, top_dec)
-  
-  message("\n", pc_name, " (rho=", rho_dir, ", ", sig_pcs$VarExpl[i], "% var):")
-  message("  Top increasing (ACA->ACC): ",
-          paste(head(top_inc$SYMBOL, 10), collapse = ", "))
-  message("  Top decreasing (ACA->ACC): ",
-          paste(head(top_dec$SYMBOL, 10), collapse = ", "))
-  
-  # ---- Loading bar plot ----
-  top_plot <- dplyr::bind_rows(
-    ld %>% dplyr::filter(Loading > 0) %>% dplyr::slice_max(AbsLoading, n = TOP_N_LOADINGS),
-    ld %>% dplyr::filter(Loading < 0) %>% dplyr::slice_max(AbsLoading, n = TOP_N_LOADINGS)
-  ) %>%
-    dplyr::mutate(SYMBOL = forcats::fct_reorder(SYMBOL, Loading))
-  
-  print(
-    ggplot(top_plot, aes(x = Loading, y = SYMBOL, fill = Direction)) +
-      geom_col(alpha = 0.8) +
-      scale_fill_manual(values = c("Increases ACA->ACC" = "firebrick",
-                                   "Decreases ACA->ACC" = "steelblue")) +
-      geom_vline(xintercept = 0, linewidth = 0.4) +
-      theme_minimal() +
-      labs(title = paste0(pc_name, " loadings (", sig_pcs$VarExpl[i], "% var, rho=",
-                          rho_dir, ", adj.p=", signif(sig_pcs$P_adj[i], 3), ")"),
-           subtitle = paste0("Top ", TOP_N_LOADINGS, " proteins per direction along ACA->ACX->ACC gradient"),
-           x = paste0(pc_name, " loading"), y = "", fill = "") +
-      theme(legend.position = "top",
-            axis.text.y = element_text(size = 7))
-  )
-  
-  # ---- Top loading proteins: expression across subgroups ----
-  top_genes <- head(ld$SYMBOL, 12)  # top 12 overall by |loading|
-  top_pids  <- ld$ProteinID[match(top_genes, ld$SYMBOL)]
-  
-  plot_df_top <- lapply(seq_along(top_genes), function(j) {
-    pid <- top_pids[j]
-    if (!pid %in% rownames(expr3)) return(NULL)
-    tibble::tibble(
-      Gene   = top_genes[j],
-      Sample = colnames(expr3),
-      Abundance = as.numeric(expr3[pid, ])
-    ) %>% dplyr::left_join(pheno_3 %>% dplyr::select(.sample_id, Subgroup),
-                           by = c("Sample" = ".sample_id"))
-  }) %>% dplyr::bind_rows()
-  
-  if (nrow(plot_df_top) > 0) {
-    # Add loading direction annotation
-    gene_dir <- ld %>% dplyr::filter(SYMBOL %in% top_genes) %>%
-      dplyr::select(SYMBOL, Loading, Direction) %>% dplyr::distinct()
-    plot_df_top <- plot_df_top %>%
-      dplyr::left_join(gene_dir, by = c("Gene" = "SYMBOL")) %>%
-      dplyr::mutate(
-        label = paste0(Gene, " (", ifelse(Direction == "Increases ACA->ACC", "\u2191", "\u2193"), ")"),
-        label = factor(label, levels = unique(label))
-      )
-    
-    print(
-      ggplot(plot_df_top, aes(x = Subgroup, y = Abundance, color = Subgroup)) +
-        geom_violin(fill = NA, linewidth = 0.4, alpha = 0.5) +
-        geom_jitter(width = 0.12, size = 1.3, alpha = 0.6) +
-        stat_summary(fun = mean, geom = "line", aes(group = 1), linewidth = 0.6, color = "grey30") +
-        stat_summary(fun = mean, geom = "point", size = 1.8, color = "grey30") +
-        scale_color_manual(values = c(ACA = "orange", ACX = "darkgreen", ACC = "deepskyblue")) +
-        facet_wrap(~ label, scales = "free_y", ncol = 4) +
-        theme_minimal(base_size = 10) +
-        labs(title = paste0("Top ", pc_name, " loading proteins across ACA -> ACX -> ACC"),
-             x = "", y = "Abundance (log2)") +
-        theme(legend.position = "none",
-              strip.text = element_text(size = 8, face = "bold"))
-    )
-  }
-}
-
-# ==========================================================
-# COMBINED GRADIENT LOADINGS: overlap between significant PCs
-# ==========================================================
-if (length(all_loadings) >= 2) {
-  
-  # Top 50 per PC per direction
-  top_per_pc <- lapply(names(all_loadings), function(pc) {
-    all_loadings[[pc]] %>%
-      dplyr::slice_max(AbsLoading, n = 50) %>%
-      dplyr::select(SYMBOL, Loading, Direction, PC)
-  }) %>% dplyr::bind_rows()
-  
-  # Proteins appearing in top loadings of multiple gradient PCs
-  overlap <- top_per_pc %>%
-    dplyr::group_by(SYMBOL) %>%
-    dplyr::summarise(
-      n_PCs      = dplyr::n_distinct(PC),
-      PCs        = paste(unique(PC), collapse = " + "),
-      Directions = paste(unique(Direction), collapse = " / "),
-      .groups    = "drop"
-    ) %>%
-    dplyr::filter(n_PCs >= 2) %>%
-    dplyr::arrange(desc(n_PCs))
-  
-  if (nrow(overlap) > 0) {
-    message("\nProteins in top loadings of multiple gradient PCs:")
-    print(as.data.frame(overlap))
-    write.csv(overlap, file.path(OUTDIR, "7.3_gradient_PC_overlap_proteins.csv"),
-              row.names = FALSE)
-  }
-  
-  # Scatter: loading on PC_x vs loading on PC_y (if exactly 2 significant PCs)
-  if (nrow(sig_pcs) == 2) {
-    pc_a <- sig_pcs$PC[1]; pc_b <- sig_pcs$PC[2]
-    idx_a <- as.integer(sub("PC", "", pc_a))
-    idx_b <- as.integer(sub("PC", "", pc_b))
-    
-    ld_scatter <- data.frame(
-      ProteinID = rownames(pca$rotation),
-      L_a       = pca$rotation[, idx_a],
-      L_b       = pca$rotation[, idx_b]
-    ) %>%
-      dplyr::left_join(protein_annot_filt, by = "ProteinID") %>%
-      dplyr::mutate(
-        SYMBOL = ifelse(!is.na(SYMBOL) & SYMBOL != "", SYMBOL, ProteinID),
-        AbsMax = pmax(abs(L_a), abs(L_b))
-      )
-    
-    # Label top 30 by combined loading magnitude
-    top_label <- ld_scatter %>%
-      dplyr::slice_max(AbsMax, n = 30)
-    
-    print(
-      ggplot(ld_scatter, aes(x = L_a, y = L_b)) +
-        geom_point(alpha = 0.3, size = 1, color = "grey60") +
-        geom_point(data = top_label, aes(x = L_a, y = L_b), color = "firebrick",
-                   size = 2.5, alpha = 0.8) +
-        ggrepel::geom_text_repel(data = top_label, aes(label = SYMBOL),
-                                 size = 2.8, fontface = "bold", max.overlaps = 25,
-                                 color = "grey20") +
-        geom_hline(yintercept = 0, linetype = "dashed", color = "grey40") +
-        geom_vline(xintercept = 0, linetype = "dashed", color = "grey40") +
-        theme_minimal() +
-        labs(title = paste0("Protein loadings: ", pc_a, " vs ", pc_b,
-                            " (both correlate with ACA->ACC gradient)"),
-             subtitle = "Red = top 30 by combined loading magnitude",
-             x = paste0(pc_a, " loading (rho=", sig_pcs$Rho[1], ")"),
-             y = paste0(pc_b, " loading (rho=", sig_pcs$Rho[2], ")"))
-    )
-  }
-}
-
-# ==========================================================
-# GO/Reactome enrichment on gradient-driving proteins
-# ==========================================================
-for (i in seq_len(nrow(sig_pcs))) {
-  pc_name <- sig_pcs$PC[i]
-  ld <- all_loadings[[pc_name]]
-  
-  # Top 100 increasing and decreasing proteins for ORA
-  inc_syms <- ld %>%
-    dplyr::filter(Direction == "Increases ACA->ACC") %>%
-    dplyr::slice_head(n = 100) %>%
-    dplyr::pull(SYMBOL) %>% unique()
-  
-  dec_syms <- ld %>%
-    dplyr::filter(Direction == "Decreases ACA->ACC") %>%
-    dplyr::slice_head(n = 100) %>%
-    dplyr::pull(SYMBOL) %>% unique()
-  
-  univ_syms <- ld %>%
-    dplyr::filter(!is.na(SYMBOL), SYMBOL != "") %>%
-    dplyr::pull(SYMBOL) %>% unique()
-  
-  for (dir in c("Increases", "Decreases")) {
-    syms <- if (dir == "Increases") inc_syms else dec_syms
-    if (length(syms) < 10) next
-    
-    go_res <- tryCatch({
-      enrichGO(gene = syms, universe = univ_syms, OrgDb = org.Hs.eg.db,
-               keyType = "SYMBOL", ont = "BP", pAdjustMethod = "BH",
-               pvalueCutoff = 0.05, qvalueCutoff = 0.05, readable = TRUE)
-    }, error = function(e) NULL)
-    
-    if (!is.null(go_res) && nrow(as.data.frame(go_res)) > 0) {
-      write.csv(as.data.frame(go_res),
-                file.path(paste0("7.3_", pc_name, "_GO_BP_", dir, "_ACA_ACC.csv")),
-                row.names = FALSE)
-      print(dotplot(go_res, showCategory = 15) +
-              ggtitle(paste0("GO BP: ", pc_name, " ", dir, " ACA->ACC")))
-    } else {
-      message("  No significant GO BP for ", pc_name, " ", dir, " proteins.")
-    }
-  }
-}
-
-# Keep the best gradient PC for downstream pseudotime
-best_pc <- sig_pcs$PC[which.min(sig_pcs$P_adj)]
-best_idx <- as.integer(sub("PC", "", best_pc))
-message("\nBest gradient PC: ", best_pc, " (rho = ",
-        sig_pcs$Rho[which.min(sig_pcs$P_adj)], ", adj.p = ",
-        signif(sig_pcs$P_adj[which.min(sig_pcs$P_adj)], 4), ")")
 pheno_3$Pseudotime_PC1 <- pca$x[, 1]
-pheno_3$Pseudotime_best <- pca$x[, best_idx]
+
+print(
+  ggplot(pheno_3, aes(x = Pseudotime_PC1, y = Subgroup, color = Subgroup)) +
+    geom_jitter(height = 0.15, alpha = 0.7, size = 2) +
+    theme_minimal() +
+    labs(title = "Pseudo-time style view: PC1 ordering", x = "PC1 (pseudo-time)", y = "")
+)
+
+# Does PC1 increase with subgroup order?
+# (Ordinal is 1/2/3 as above)
+cor_test <- cor.test(pheno_3$Pseudotime_PC1, pheno_3$Ordinal, method = "spearman")
+print(cor_test)
 
 # ==========================================================
 # ---- 7.4  Adrenal zonation inference ----
@@ -4966,7 +3928,7 @@ plot_protein_by_cluster <- function(gene_symbol, expr_mat, pheno, annot_tbl, cl_
                        na.value = 4) +
     theme_minimal() +
     labs(title = paste0(gene_symbol, "  (KW p = ", kw_p, ")"),
-         x = "", y = "Abundance (log2)", fill = "Cluster", shape = "Diagnosis") +
+         x = "", y = "Expression (log2)", fill = "Cluster", shape = "Diagnosis") +
     theme(legend.position = "right",
           plot.title = element_text(hjust = 0.5, size = 11))
 }
@@ -5525,9 +4487,17 @@ ann_col_panel <- data.frame(
   row.names = pheno_t$.sample_id
 )
 
+# Row annotation: which cluster each marker was selected for
+panel_marker_of <- candidate_pool$MarkerOf[match(final_panel_ids, candidate_pool$ProteinID)]
+ann_row_panel <- data.frame(
+  MarkerOf = factor(panel_marker_of, levels = cluster_levels),
+  row.names = final_panel_syms
+)
+
 panel_ann_colors <- list(
   Cluster   = cluster_pal,
-  Diagnosis = dx_pal[levels(pheno_t$Dx3)[levels(pheno_t$Dx3) %in% names(dx_pal)]]
+  Diagnosis = dx_pal[levels(pheno_t$Dx3)[levels(pheno_t$Dx3) %in% names(dx_pal)]],
+  MarkerOf  = cluster_pal
 )
 
 lims_p <- quantile(panel_z, probs = c(0.01, 0.99), na.rm = TRUE)
@@ -5541,6 +4511,7 @@ pheatmap(
   cluster_cols       = TRUE,
   clustering_method  = "ward.D2",
   annotation_col     = ann_col_panel,
+  annotation_row     = ann_row_panel,
   annotation_colors  = panel_ann_colors,
   show_colnames      = FALSE,
   fontsize_row       = 9,
@@ -5596,51 +4567,39 @@ print(
          title = paste0("UMAP of minimal ", optimal_size, "-protein IHC panel"))
 )
 
-# Individual protein violin plots for the panel (faceted)
-panel_long <- lapply(seq_along(final_panel_ids), function(i) {
-  pid <- final_panel_ids[i]
+# Individual protein violin plots for the panel
+for (i in seq_along(final_panel_ids)) {
   sym <- final_panel_syms[i]
-  tibble::tibble(
-    Sample     = colnames(expr_log2_t),
-    Abundance  = as.numeric(expr_log2_t[pid, ]),
-    Protein    = sym
+  pid <- final_panel_ids[i]
+  marker_cl <- panel_marker_of[i]
+  
+  prot_vec <- as.numeric(expr_log2_t[pid, ])
+  names(prot_vec) <- colnames(expr_log2_t)
+  
+  prot_df <- tibble::tibble(
+    Sample     = names(prot_vec),
+    Expression = prot_vec
+  ) %>%
+    dplyr::left_join(pheno_t %>% dplyr::select(.sample_id, Cluster_CCP),
+                     by = c("Sample" = ".sample_id"))
+  
+  kw_p <- tryCatch({
+    kw <- kruskal.test(Expression ~ Cluster_CCP, data = prot_df)
+    signif(kw$p.value, 3)
+  }, error = function(e) NA)
+  
+  print(
+    ggplot(prot_df, aes(x = Cluster_CCP, y = Expression, fill = Cluster_CCP)) +
+      geom_violin(alpha = 0.4, linewidth = 0.4) +
+      geom_jitter(width = 0.15, size = 1.5, alpha = 0.7) +
+      scale_fill_manual(values = cluster_pal) +
+      theme_minimal() +
+      labs(title = paste0(sym, " (marker of ", marker_cl, ", KW p = ", kw_p, ")"),
+           x = "", y = "Expression (log2)") +
+      theme(legend.position = "none",
+            plot.title = element_text(hjust = 0.5, size = 11))
   )
-}) %>%
-  dplyr::bind_rows() %>%
-  dplyr::left_join(pheno_t %>% dplyr::select(.sample_id, Cluster_CCP),
-                   by = c("Sample" = ".sample_id")) %>%
-  dplyr::filter(!is.na(Cluster_CCP))
-
-# KW p-value per protein for facet labels
-panel_kw <- panel_long %>%
-  dplyr::group_by(Protein) %>%
-  dplyr::summarise(
-    kw_p = tryCatch(signif(kruskal.test(Abundance ~ Cluster_CCP)$p.value, 3),
-                    error = function(e) NA_real_),
-    .groups = "drop") %>%
-  dplyr::mutate(
-    label = paste0(Protein, "  (KW p=", kw_p, ")"),
-    label = factor(label, levels = label[match(final_panel_syms, Protein)])
-  )
-
-panel_long <- panel_long %>%
-  dplyr::left_join(panel_kw %>% dplyr::select(Protein, label), by = "Protein") %>%
-  dplyr::mutate(label = factor(label, levels = levels(panel_kw$label)))
-
-print(
-  ggplot(panel_long, aes(x = Cluster_CCP, y = Abundance, fill = Cluster_CCP)) +
-    geom_violin(alpha = 0.4, linewidth = 0.4) +
-    geom_jitter(width = 0.15, size = 1.5, alpha = 0.7) +
-    scale_fill_manual(values = cluster_pal) +
-    facet_wrap(~ label, scales = "free_y", ncol = min(5, length(final_panel_ids))) +
-    theme_minimal() +
-    labs(title = paste0("Minimal IHC panel: ", optimal_size,
-                        " proteins across proteome clusters"),
-         x = "", y = "Abundance (log2)") +
-    theme(legend.position = "none",
-          strip.text = element_text(size = 9, face = "bold"),
-          axis.text.x = element_text(angle = 45, hjust = 1, size = 8))
-)
+}
 
 # ---- Save panel results to CSV ----
 panel_summary <- data.frame(
@@ -5963,640 +4922,141 @@ if (length(cluster_drug_summary) > 0) {
   }
 }
 
+
 # ==========================================================
-# ---- 9.2  Druggable proteome & actionable target analysis ----
+# ---- 9.2  Druggable proteome analysis ----
 # ==========================================================
 #
-# Comprehensive druggable-target annotation integrating information
-# from five major drug–target databases:
-#
-#   1. DrugBank     — >27,000 drugs, >19,000 targets, pharmacokinetics
-#   2. TTD          — validated/investigational therapeutic targets
-#   3. Open Targets — genomic & drug data linking 29K+ targets to 14K+ diseases
-#   4. ChEMBL       — manually curated bioactivity data for drug-like molecules
-#   5. BindingDB    — binding affinity data for protein–ligand interactions
-#
-# Unlike the previous version (which focused on kinases, antibodies,
-# and ADC targets), this analysis covers ALL major pharmacological
-# target classes:
-#
-#   - Kinases (receptor & non-receptor)
-#   - GPCRs (G protein-coupled receptors)
-#   - Ion channels (voltage-gated, ligand-gated, TRP)
-#   - Nuclear hormone receptors
-#   - Proteases (serine, cysteine, metalloproteinases)
-#   - Phosphatases
-#   - Phosphodiesterases (PDEs)
-#   - Oxidoreductases & metabolic enzymes (COX, CYP, DHFR, …)
-#   - Epigenetic regulators (HDACs, DNMTs, BET, EZH2, …)
-#   - Chaperones (HSP90, HSP70)
-#   - Structural / cytoskeletal (tubulins)
-#   - DNA/RNA processing (topoisomerases, PARP, helicases)
-#   - Immune checkpoints & surface receptors
-#   - Ligands / growth factors (VEGF, TNF, interleukins)
-#   - Proteasome, ubiquitin, & apoptosis regulators
-#   - Transporters & efflux pumps
-#   - Signalling hubs (RAS, MYC, TP53, Wnt, Notch, …)
-#   - ACT-specific targets (steroidogenesis, SF-1, IGF2)
-#
-# Each target is annotated with:
-#   SYMBOL, Family, Modality, Surface, Approved_Drug, Dev_Stage, DB_Sources
-#
-# Results are stratified per proteome cluster to identify subtype-
-# selective therapeutic opportunities across all modalities.
+# Map differentially expressed proteins (tumor vs normal) and
+# cluster-specific markers to known druggable target categories.
+# We use a curated classification of druggable protein families
+# (kinases, receptors, ion channels, transporters, enzymes,
+# nuclear receptors, GPCRs) based on established databases
+# (DGIdb, ChEMBL, DrugBank, OpenTargets).
 
-message("\n---- 9.2 Druggable proteome & actionable target analysis ----")
-message("  (comprehensive, all pharmacological target classes)")
+message("\n---- 9.2 Druggable proteome analysis ----")
 
-# ---- 9.2.1  Build multi-database drug–target annotation ----
-message("\n---- 9.2.1  Building multi-database drug-target annotation ----")
-
-drug_target_db <- dplyr::bind_rows(
+# Curated druggable gene families
+# Source: Hopkins & Groom 2002 (druggable genome), DGIdb categories,
+# and established gene family classifications from HUGO/HGNC.
+druggable_families <- list(
   
-  # ==================================================================
-  # KINASES — receptor tyrosine kinases (RTKs)
-  # ==================================================================
-  tibble::tribble(
-    ~SYMBOL,   ~Family,      ~Modality,         ~Surface, ~Approved_Drug,                          ~Dev_Stage,   ~DB_Sources,
-    "EGFR",    "RTK",        "Small molecule / mAb", TRUE, "Erlotinib, Osimertinib, Cetuximab",   "Approved",   "DrugBank,TTD,ChEMBL,OT",
-    "ERBB2",   "RTK",        "mAb / ADC / SM",  TRUE,     "Trastuzumab, T-DXd (ADC), Tucatinib", "Approved",   "DrugBank,TTD,ChEMBL,OT",
-    "ERBB3",   "RTK",        "mAb",             TRUE,     "Patritumab (investigational)",          "Phase III",  "TTD,ChEMBL,OT",
-    "ERBB4",   "RTK",        "Small molecule",  TRUE,     "Afatinib (pan-ErbB)",                  "Approved",   "DrugBank,ChEMBL",
-    "FGFR1",   "RTK",        "Small molecule",  TRUE,     "Erdafitinib, Futibatinib",             "Approved",   "DrugBank,TTD,ChEMBL",
-    "FGFR2",   "RTK",        "Small molecule",  TRUE,     "Futibatinib, Pemigatinib",             "Approved",   "DrugBank,TTD,ChEMBL",
-    "FGFR3",   "RTK",        "Small molecule",  TRUE,     "Erdafitinib",                          "Approved",   "DrugBank,TTD,ChEMBL",
-    "FGFR4",   "RTK",        "Small molecule",  TRUE,     "Futibatinib",                          "Approved",   "ChEMBL,BindingDB",
-    "PDGFRA",  "RTK",        "Small molecule",  TRUE,     "Imatinib, Avapritinib",                "Approved",   "DrugBank,TTD,ChEMBL",
-    "PDGFRB",  "RTK",        "Small molecule",  TRUE,     "Imatinib, Sunitinib",                  "Approved",   "DrugBank,ChEMBL",
-    "KIT",     "RTK",        "Small molecule",  TRUE,     "Imatinib, Ripretinib",                 "Approved",   "DrugBank,TTD,ChEMBL,OT",
-    "FLT1",    "RTK",        "Small molecule",  TRUE,     "Sunitinib (VEGFR1)",                   "Approved",   "DrugBank,ChEMBL",
-    "KDR",     "RTK",        "Small molecule / mAb", TRUE, "Sunitinib, Lenvatinib, Ramucirumab", "Approved",   "DrugBank,TTD,ChEMBL,OT",
-    "FLT3",    "RTK",        "Small molecule",  TRUE,     "Midostaurin, Gilteritinib",            "Approved",   "DrugBank,TTD,ChEMBL,OT",
-    "FLT4",    "RTK",        "Small molecule",  TRUE,     "Lenvatinib (VEGFR3)",                  "Approved",   "DrugBank,ChEMBL",
-    "MET",     "RTK",        "Small molecule / mAb", TRUE, "Capmatinib, Tepotinib",              "Approved",   "DrugBank,TTD,ChEMBL,OT",
-    "AXL",     "RTK",        "Small molecule",  TRUE,     "Bemcentinib (investigational)",         "Phase II",   "TTD,ChEMBL,BindingDB",
-    "RET",     "RTK",        "Small molecule",  TRUE,     "Selpercatinib, Pralsetinib",           "Approved",   "DrugBank,TTD,ChEMBL,OT",
-    "ALK",     "RTK",        "Small molecule",  TRUE,     "Crizotinib, Lorlatinib",               "Approved",   "DrugBank,TTD,ChEMBL,OT",
-    "ROS1",    "RTK",        "Small molecule",  TRUE,     "Crizotinib, Entrectinib",              "Approved",   "DrugBank,TTD,ChEMBL",
-    "IGF1R",   "RTK",        "Small molecule / mAb", TRUE, "Linsitinib (Phase III)",              "Phase III",  "DrugBank,TTD,ChEMBL,OT,BindingDB",
-    "INSR",    "RTK",        "Small molecule",  TRUE,     "Insulin (agonist), Linsitinib",        "Approved",   "DrugBank,ChEMBL,BindingDB",
-    "INSRR",   "RTK",        "Small molecule",  TRUE,     "No approved",                           "Preclinical","ChEMBL",
-    "NTRK1",   "RTK",        "Small molecule",  TRUE,     "Larotrectinib, Entrectinib",           "Approved",   "DrugBank,TTD,ChEMBL,OT",
-    "NTRK2",   "RTK",        "Small molecule",  TRUE,     "Larotrectinib",                        "Approved",   "DrugBank,TTD,ChEMBL",
-    "NTRK3",   "RTK",        "Small molecule",  TRUE,     "Larotrectinib",                        "Approved",   "DrugBank,TTD,ChEMBL",
-    "EPHA2",   "RTK",        "ADC",             TRUE,     "MEDI-547 (investigational)",            "Phase I",    "TTD,OT",
-    "EPHB4",   "RTK",        "Small molecule",  TRUE,     "No approved",                           "Phase II",   "TTD,ChEMBL",
-    "DDR1",    "RTK",        "Small molecule",  TRUE,     "No approved (DDR1 inhibitors)",         "Preclinical","ChEMBL,BindingDB",
-    "DDR2",    "RTK",        "Small molecule",  TRUE,     "Dasatinib (off-target)",               "Approved",   "ChEMBL,BindingDB",
-    "TEK",     "RTK",        "Small molecule",  TRUE,     "Regorafenib (multi-kinase)",           "Approved",   "DrugBank,ChEMBL",
-    "CSF1R",   "RTK",        "Small molecule / mAb", TRUE, "Pexidartinib",                       "Approved",   "DrugBank,TTD,ChEMBL,OT",
-    "EPHB2",   "RTK",        "Small molecule",  TRUE,     "No approved",                           "Preclinical","ChEMBL"
+  # Kinases — targets of FDA-approved small-molecule inhibitors
+  Kinase = c(
+    # Receptor tyrosine kinases
+    "EGFR", "ERBB2", "ERBB3", "ERBB4",      # ErbB family (erlotinib, lapatinib)
+    "FGFR1", "FGFR2", "FGFR3", "FGFR4",     # FGFR family (erdafitinib)
+    "PDGFRA", "PDGFRB",                       # PDGF receptors (imatinib)
+    "KIT",                                     # c-Kit (imatinib, sunitinib)
+    "FLT1", "KDR", "FLT4",                    # VEGF receptors (sunitinib, sorafenib)
+    "MET", "AXL", "RET", "ALK", "ROS1",      # various RTKs
+    "IGF1R", "INSR", "INSRR",                 # IGF/insulin receptors (linsitinib)
+    "NTRK1", "NTRK2", "NTRK3",               # TRK (larotrectinib)
+    # Non-receptor kinases
+    "ABL1", "ABL2",                            # BCR-ABL (imatinib, dasatinib)
+    "SRC", "YES1", "FYN", "LYN", "LCK",      # Src family (dasatinib)
+    "JAK1", "JAK2", "JAK3", "TYK2",          # JAK family (ruxolitinib)
+    "BRAF", "RAF1", "ARAF",                   # RAF family (vemurafenib, dabrafenib)
+    "MAP2K1", "MAP2K2",                        # MEK (trametinib)
+    "MAPK1", "MAPK3",                          # ERK
+    "CDK1", "CDK2", "CDK4", "CDK6",          # CDKs (palbociclib, ribociclib)
+    "CDK7", "CDK9",                            # transcriptional CDKs
+    "AURKA", "AURKB",                          # Aurora kinases (alisertib)
+    "PLK1", "PLK4",                            # Polo-like kinases
+    "CHEK1", "CHEK2",                          # checkpoint kinases
+    "WEE1", "ATR", "ATM",                     # DNA damage response kinases
+    "MTOR", "PIK3CA", "PIK3CB", "PIK3CD",    # PI3K/mTOR (everolimus)
+    "AKT1", "AKT2", "AKT3",                  # AKT (capivasertib)
+    "PRKACA", "PRKACB"                         # PKA catalytic subunits
   ),
   
-  # ==================================================================
-  # KINASES — non-receptor (serine/threonine & tyrosine)
-  # ==================================================================
-  tibble::tribble(
-    ~SYMBOL,   ~Family,              ~Modality,        ~Surface, ~Approved_Drug,                          ~Dev_Stage,   ~DB_Sources,
-    "ABL1",    "Non_Receptor_Kinase", "Small molecule", FALSE,   "Imatinib, Dasatinib, Ponatinib",        "Approved",   "DrugBank,TTD,ChEMBL,OT",
-    "ABL2",    "Non_Receptor_Kinase", "Small molecule", FALSE,   "Imatinib",                              "Approved",   "DrugBank,ChEMBL",
-    "SRC",     "Non_Receptor_Kinase", "Small molecule", FALSE,   "Dasatinib, Bosutinib",                  "Approved",   "DrugBank,ChEMBL,BindingDB",
-    "YES1",    "Non_Receptor_Kinase", "Small molecule", FALSE,   "Dasatinib (off-target)",                "Approved",   "ChEMBL,BindingDB",
-    "FYN",     "Non_Receptor_Kinase", "Small molecule", FALSE,   "Dasatinib (off-target)",                "Approved",   "ChEMBL,BindingDB",
-    "LYN",     "Non_Receptor_Kinase", "Small molecule", FALSE,   "Dasatinib (off-target)",                "Approved",   "ChEMBL,BindingDB",
-    "LCK",     "Non_Receptor_Kinase", "Small molecule", FALSE,   "Dasatinib",                             "Approved",   "DrugBank,ChEMBL",
-    "JAK1",    "Non_Receptor_Kinase", "Small molecule", FALSE,   "Ruxolitinib, Tofacitinib, Upadacitinib","Approved",  "DrugBank,TTD,ChEMBL,OT",
-    "JAK2",    "Non_Receptor_Kinase", "Small molecule", FALSE,   "Ruxolitinib, Fedratinib",               "Approved",   "DrugBank,TTD,ChEMBL,OT",
-    "JAK3",    "Non_Receptor_Kinase", "Small molecule", FALSE,   "Tofacitinib",                           "Approved",   "DrugBank,ChEMBL",
-    "TYK2",    "Non_Receptor_Kinase", "Small molecule", FALSE,   "Deucravacitinib",                       "Approved",   "DrugBank,TTD,ChEMBL",
-    "BRAF",    "Non_Receptor_Kinase", "Small molecule", FALSE,   "Vemurafenib, Dabrafenib, Encorafenib",  "Approved",   "DrugBank,TTD,ChEMBL,OT",
-    "RAF1",    "Non_Receptor_Kinase", "Small molecule", FALSE,   "Sorafenib (pan-RAF)",                   "Approved",   "DrugBank,ChEMBL",
-    "ARAF",    "Non_Receptor_Kinase", "Small molecule", FALSE,   "Sorafenib",                             "Approved",   "ChEMBL",
-    "MAP2K1",  "Non_Receptor_Kinase", "Small molecule", FALSE,   "Trametinib, Cobimetinib, Binimetinib",  "Approved",   "DrugBank,TTD,ChEMBL,OT",
-    "MAP2K2",  "Non_Receptor_Kinase", "Small molecule", FALSE,   "Trametinib",                            "Approved",   "DrugBank,ChEMBL",
-    "MAPK1",   "Non_Receptor_Kinase", "Small molecule", FALSE,   "Ulixertinib (investigational)",         "Phase II",   "TTD,ChEMBL,BindingDB",
-    "MAPK3",   "Non_Receptor_Kinase", "Small molecule", FALSE,   "Ulixertinib (investigational)",         "Phase II",   "ChEMBL,BindingDB",
-    "CDK4",    "Non_Receptor_Kinase", "Small molecule", FALSE,   "Palbociclib, Ribociclib, Abemaciclib",  "Approved",   "DrugBank,TTD,ChEMBL,OT",
-    "CDK6",    "Non_Receptor_Kinase", "Small molecule", FALSE,   "Palbociclib, Ribociclib",               "Approved",   "DrugBank,TTD,ChEMBL,OT",
-    "CDK1",    "Non_Receptor_Kinase", "Small molecule", FALSE,   "Dinaciclib (investigational)",           "Phase II",   "ChEMBL,BindingDB",
-    "CDK2",    "Non_Receptor_Kinase", "Small molecule", FALSE,   "Dinaciclib (investigational)",           "Phase II",   "TTD,ChEMBL,BindingDB",
-    "CDK7",    "Non_Receptor_Kinase", "Small molecule", FALSE,   "Samuraciclib (investigational)",         "Phase II",   "TTD,ChEMBL",
-    "CDK9",    "Non_Receptor_Kinase", "Small molecule", FALSE,   "Atuveciclib (investigational)",          "Phase I",    "ChEMBL,BindingDB",
-    "AURKA",   "Non_Receptor_Kinase", "Small molecule", FALSE,   "Alisertib (investigational)",            "Phase III",  "TTD,ChEMBL,BindingDB",
-    "AURKB",   "Non_Receptor_Kinase", "Small molecule", FALSE,   "Barasertib (investigational)",           "Phase II",   "ChEMBL,BindingDB",
-    "PLK1",    "Non_Receptor_Kinase", "Small molecule", FALSE,   "Volasertib (investigational)",           "Phase III",  "TTD,ChEMBL,BindingDB",
-    "PLK4",    "Non_Receptor_Kinase", "Small molecule", FALSE,   "CFI-400945 (investigational)",           "Phase II",   "ChEMBL",
-    "CHEK1",   "Non_Receptor_Kinase", "Small molecule", FALSE,   "Prexasertib (investigational)",          "Phase II",   "TTD,ChEMBL,BindingDB",
-    "CHEK2",   "Non_Receptor_Kinase", "Small molecule", FALSE,   "Prexasertib (investigational)",          "Phase II",   "ChEMBL,BindingDB",
-    "WEE1",    "Non_Receptor_Kinase", "Small molecule", FALSE,   "Adavosertib (investigational)",          "Phase II",   "TTD,ChEMBL,BindingDB",
-    "ATR",     "Non_Receptor_Kinase", "Small molecule", FALSE,   "Ceralasertib (investigational)",         "Phase II",   "TTD,ChEMBL",
-    "ATM",     "Non_Receptor_Kinase", "Small molecule", FALSE,   "AZD0156 (investigational)",              "Phase I",    "ChEMBL,BindingDB",
-    "MTOR",    "Non_Receptor_Kinase", "Small molecule", FALSE,   "Everolimus, Temsirolimus",              "Approved",   "DrugBank,TTD,ChEMBL,OT",
-    "PIK3CA",  "Non_Receptor_Kinase", "Small molecule", FALSE,   "Alpelisib",                             "Approved",   "DrugBank,TTD,ChEMBL,OT",
-    "PIK3CB",  "Non_Receptor_Kinase", "Small molecule", FALSE,   "AZD8186 (investigational)",              "Phase I",    "ChEMBL,BindingDB",
-    "PIK3CD",  "Non_Receptor_Kinase", "Small molecule", FALSE,   "Idelalisib",                            "Approved",   "DrugBank,TTD,ChEMBL",
-    "PIK3CG",  "Non_Receptor_Kinase", "Small molecule", FALSE,   "Duvelisib",                             "Approved",   "DrugBank,TTD,ChEMBL",
-    "AKT1",    "Non_Receptor_Kinase", "Small molecule", FALSE,   "Capivasertib",                          "Approved",   "DrugBank,TTD,ChEMBL,OT",
-    "AKT2",    "Non_Receptor_Kinase", "Small molecule", FALSE,   "Capivasertib",                          "Approved",   "DrugBank,ChEMBL",
-    "AKT3",    "Non_Receptor_Kinase", "Small molecule", FALSE,   "Capivasertib",                          "Approved",   "ChEMBL",
-    "PRKACA",  "Non_Receptor_Kinase", "Small molecule", FALSE,   "No approved (PKA)",                      "Preclinical","ChEMBL,BindingDB",
-    "PRKACB",  "Non_Receptor_Kinase", "Small molecule", FALSE,   "No approved (PKA)",                      "Preclinical","ChEMBL,BindingDB",
-    "PRKCA",   "Non_Receptor_Kinase", "Small molecule", FALSE,   "Midostaurin (multi-kinase)",            "Approved",   "DrugBank,ChEMBL",
-    "PRKCB",   "Non_Receptor_Kinase", "Small molecule", FALSE,   "Enzastaurin (investigational)",          "Phase III",  "TTD,ChEMBL",
-    "PRKCD",   "Non_Receptor_Kinase", "Small molecule", FALSE,   "Sotrastaurin (investigational)",         "Phase II",   "ChEMBL,BindingDB",
-    "GSK3B",   "Non_Receptor_Kinase", "Small molecule", FALSE,   "Lithium (indirect), Tideglusib",        "Phase II",   "DrugBank,ChEMBL,BindingDB",
-    "CSNK2A1", "Non_Receptor_Kinase", "Small molecule", FALSE,   "Silmitasertib (investigational)",        "Phase II",   "TTD,ChEMBL",
-    "DYRK1A",  "Non_Receptor_Kinase", "Small molecule", FALSE,   "No approved",                            "Preclinical","ChEMBL,BindingDB",
-    "MAP3K7",  "Non_Receptor_Kinase", "Small molecule", FALSE,   "No approved (TAK1)",                     "Preclinical","ChEMBL,BindingDB",
-    "IKBKB",   "Non_Receptor_Kinase", "Small molecule", FALSE,   "No approved (IKKbeta)",                  "Phase I",    "TTD,ChEMBL",
-    "SGK1",    "Non_Receptor_Kinase", "Small molecule", FALSE,   "No approved",                            "Preclinical","ChEMBL,BindingDB",
-    "STK11",   "Non_Receptor_Kinase", "Small molecule", FALSE,   "No approved (LKB1, tumour suppressor)",  "Preclinical","OT",
-    "IRAK4",   "Non_Receptor_Kinase", "Small molecule", FALSE,   "Emavusertib (investigational)",          "Phase II",   "TTD,ChEMBL",
-    "RIPK1",   "Non_Receptor_Kinase", "Small molecule", FALSE,   "GSK2982772 (investigational)",           "Phase II",   "TTD,ChEMBL",
-    "ROCK1",   "Non_Receptor_Kinase", "Small molecule", FALSE,   "Fasudil (approved in Asia)",             "Approved",   "DrugBank,ChEMBL,BindingDB",
-    "ROCK2",   "Non_Receptor_Kinase", "Small molecule", FALSE,   "Belumosudil",                           "Approved",   "DrugBank,ChEMBL"
+  # Nuclear hormone receptors — targets of endocrine therapy
+  Nuclear_Receptor = c(
+    "ESR1", "ESR2",                            # estrogen receptors (tamoxifen)
+    "AR",                                      # androgen receptor (enzalutamide)
+    "NR3C1",                                   # glucocorticoid receptor
+    "NR3C2",                                   # mineralocorticoid receptor
+    "PPARG", "PPARA", "PPARD",                # PPARs (pioglitazone)
+    "NR1H4", "NR1H3",                         # FXR, LXR
+    "VDR", "RARA", "RARB", "RARG",           # vitamin D & retinoic acid receptors
+    "RXRA", "RXRB",                            # RXR (bexarotene)
+    "NR5A1", "NR0B1"                          # SF-1, DAX1 — adrenal-specific
   ),
   
-  # ==================================================================
-  # GPCRs — G protein-coupled receptors (largest traditional drug class)
-  # ==================================================================
-  tibble::tribble(
-    ~SYMBOL,   ~Family, ~Modality,        ~Surface, ~Approved_Drug,                          ~Dev_Stage,   ~DB_Sources,
-    "ADORA1",  "GPCR",  "Small molecule", TRUE,     "Theophylline (antagonist)",             "Approved",   "DrugBank,ChEMBL,BindingDB",
-    "ADORA2A", "GPCR",  "Small molecule", TRUE,     "Istradefylline; Ciforadenant (immuno)", "Approved",  "DrugBank,TTD,ChEMBL,BindingDB",
-    "ADORA2B", "GPCR",  "Small molecule", TRUE,     "Etrumadenant (investigational)",         "Phase II",   "TTD,ChEMBL",
-    "ADRB1",   "GPCR",  "Small molecule", TRUE,     "Atenolol, Metoprolol",                  "Approved",   "DrugBank,ChEMBL",
-    "ADRB2",   "GPCR",  "Small molecule", TRUE,     "Salbutamol, Formoterol",                "Approved",   "DrugBank,ChEMBL,BindingDB",
-    "ADRA1A",  "GPCR",  "Small molecule", TRUE,     "Tamsulosin, Prazosin",                  "Approved",   "DrugBank,ChEMBL",
-    "CHRM1",   "GPCR",  "Small molecule", TRUE,     "Pirenzepine, Atropine",                 "Approved",   "DrugBank,ChEMBL,BindingDB",
-    "CHRM3",   "GPCR",  "Small molecule", TRUE,     "Tiotropium, Solifenacin",               "Approved",   "DrugBank,ChEMBL",
-    "DRD1",    "GPCR",  "Small molecule", TRUE,     "No approved (selective)",                "Phase II",   "DrugBank,ChEMBL,BindingDB",
-    "DRD2",    "GPCR",  "Small molecule", TRUE,     "Haloperidol, Aripiprazole, Cabergoline","Approved",   "DrugBank,TTD,ChEMBL,BindingDB",
-    "HTR1A",   "GPCR",  "Small molecule", TRUE,     "Buspirone, Vilazodone",                 "Approved",   "DrugBank,ChEMBL,BindingDB",
-    "HTR2A",   "GPCR",  "Small molecule", TRUE,     "Risperidone, Pimavanserin",             "Approved",   "DrugBank,ChEMBL",
-    "HTR2B",   "GPCR",  "Small molecule", TRUE,     "No selective approved",                  "Preclinical","ChEMBL,BindingDB",
-    "PTGER2",  "GPCR",  "Small molecule", TRUE,     "Dinoprostone, Misoprostol",             "Approved",   "DrugBank,ChEMBL",
-    "PTGER4",  "GPCR",  "Small molecule", TRUE,     "Grapiprant (vet); investig oncology",   "Phase II",   "TTD,ChEMBL",
-    "PTGIR",   "GPCR",  "Small molecule", TRUE,     "Selexipag",                             "Approved",   "DrugBank,ChEMBL",
-    "S1PR1",   "GPCR",  "Small molecule", TRUE,     "Fingolimod, Siponimod, Ozanimod",       "Approved",   "DrugBank,TTD,ChEMBL",
-    "S1PR2",   "GPCR",  "Small molecule", TRUE,     "No selective approved",                  "Preclinical","ChEMBL,BindingDB",
-    "S1PR3",   "GPCR",  "Small molecule", TRUE,     "Fingolimod (off-target)",               "Approved",   "ChEMBL",
-    "LPAR1",   "GPCR",  "Small molecule", TRUE,     "No approved",                            "Phase II",   "TTD,ChEMBL",
-    "CXCR4",   "GPCR",  "Small molecule", TRUE,     "Plerixafor",                            "Approved",   "DrugBank,TTD,ChEMBL,OT",
-    "CCR2",    "GPCR",  "Small molecule", TRUE,     "No approved (PF-04136309 investig)",     "Phase II",   "TTD,ChEMBL",
-    "CCR4",    "GPCR",  "mAb",            TRUE,     "Mogamulizumab",                         "Approved",   "DrugBank,TTD,OT",
-    "CCR5",    "GPCR",  "Small molecule", TRUE,     "Maraviroc",                             "Approved",   "DrugBank,TTD,ChEMBL",
-    "CXCR2",   "GPCR",  "Small molecule", TRUE,     "Navarixin (investigational)",            "Phase II",   "TTD,ChEMBL",
-    "SMO",     "GPCR",  "Small molecule", TRUE,     "Vismodegib, Sonidegib",                 "Approved",   "DrugBank,TTD,ChEMBL,OT",
-    "FZD7",    "GPCR",  "mAb",            TRUE,     "Vantictumab (investigational)",          "Phase I",    "TTD,OT",
-    "LHCGR",   "GPCR",  "Small molecule", TRUE,     "Choriogonadotropin (agonist)",          "Approved",   "DrugBank,ChEMBL",
-    "TSHR",    "GPCR",  "Small molecule", TRUE,     "No approved (antagonists in trial)",     "Phase II",   "TTD,ChEMBL",
-    "GLP1R",   "GPCR",  "Peptide",        TRUE,     "Semaglutide, Liraglutide",              "Approved",   "DrugBank,TTD,ChEMBL",
-    "GIPR",    "GPCR",  "Peptide",        TRUE,     "Tirzepatide (dual GIP/GLP1)",           "Approved",   "DrugBank,TTD,ChEMBL",
-    "SSTR2",   "GPCR",  "Peptide / radioligand", TRUE, "Octreotide, Lutetium-177 dotatate","Approved",   "DrugBank,TTD,ChEMBL,OT",
-    "SSTR5",   "GPCR",  "Peptide",        TRUE,     "Pasireotide",                           "Approved",   "DrugBank,ChEMBL",
-    "MC2R",    "GPCR",  "Small molecule", TRUE,     "No approved (ACTH receptor)",            "Preclinical","TTD,ChEMBL",
-    "PTCH1",   "GPCR",  "Small molecule", TRUE,     "Vismodegib (indirect via SMO)",         "Approved",   "TTD,OT"
+  # Epigenetic regulators — rapidly growing drug class
+  Epigenetic = c(
+    "HDAC1", "HDAC2", "HDAC3", "HDAC4",      # HDACs (vorinostat, panobinostat)
+    "HDAC5", "HDAC6", "HDAC7", "HDAC8",
+    "HDAC9", "HDAC10", "HDAC11",
+    "KAT2A", "KAT2B", "KAT6A",               # histone acetyltransferases
+    "EZH2",                                    # PRC2 methyltransferase (tazemetostat)
+    "DNMT1", "DNMT3A", "DNMT3B",             # DNA methyltransferases (azacitidine)
+    "KDM1A", "KDM5A", "KDM5B",               # histone demethylases
+    "BRD2", "BRD3", "BRD4",                   # bromodomain (JQ1-class)
+    "SMARCA4", "SMARCB1", "ARID1A",          # SWI/SNF (context-dependent targets)
+    "PRMT1", "PRMT5",                          # protein arginine methyltransferases
+    "IDH1", "IDH2"                             # isocitrate dehydrogenases (ivosidenib)
   ),
   
-  # ==================================================================
-  # ION CHANNELS — voltage-gated, ligand-gated, TRP
-  # ==================================================================
-  tibble::tribble(
-    ~SYMBOL,   ~Family,        ~Modality,        ~Surface, ~Approved_Drug,                      ~Dev_Stage,   ~DB_Sources,
-    "SCN1A",   "Ion_Channel",  "Small molecule", TRUE,     "Carbamazepine, Lacosamide",         "Approved",   "DrugBank,ChEMBL",
-    "SCN5A",   "Ion_Channel",  "Small molecule", TRUE,     "Lidocaine, Flecainide",             "Approved",   "DrugBank,ChEMBL",
-    "SCN9A",   "Ion_Channel",  "Small molecule", TRUE,     "No approved (Nav1.7, pain target)", "Phase II",   "TTD,ChEMBL,BindingDB",
-    "KCNH2",   "Ion_Channel",  "Small molecule", TRUE,     "Dofetilide (hERG)",                 "Approved",   "DrugBank,ChEMBL",
-    "KCNMA1",  "Ion_Channel",  "Small molecule", TRUE,     "No approved (BK channel)",           "Phase II",   "ChEMBL,BindingDB",
-    "KCNJ11",  "Ion_Channel",  "Small molecule", TRUE,     "Glibenclamide (K-ATP)",             "Approved",   "DrugBank,ChEMBL",
-    "CACNA1A", "Ion_Channel",  "Small molecule", TRUE,     "Pregabalin (indirect)",             "Approved",   "DrugBank,ChEMBL",
-    "CACNA1C", "Ion_Channel",  "Small molecule", TRUE,     "Amlodipine, Nifedipine",            "Approved",   "DrugBank,ChEMBL",
-    "CACNA1S", "Ion_Channel",  "Small molecule", TRUE,     "Nifedipine",                        "Approved",   "DrugBank,ChEMBL",
-    "CACNA2D1","Ion_Channel",  "Small molecule", TRUE,     "Gabapentin, Pregabalin",            "Approved",   "DrugBank,ChEMBL",
-    "GRIA1",   "Ion_Channel",  "Small molecule", TRUE,     "Perampanel (AMPA antag)",           "Approved",   "DrugBank,ChEMBL",
-    "GRIN1",   "Ion_Channel",  "Small molecule", TRUE,     "Memantine, Ketamine (NMDA)",        "Approved",   "DrugBank,ChEMBL",
-    "GABRA1",  "Ion_Channel",  "Small molecule", TRUE,     "Diazepam, Midazolam (GABA-A)",      "Approved",   "DrugBank,ChEMBL",
-    "GABRG2",  "Ion_Channel",  "Small molecule", TRUE,     "Benzodiazepines",                   "Approved",   "DrugBank,ChEMBL",
-    "TRPV1",   "Ion_Channel",  "Small molecule", TRUE,     "Capsaicin (topical)",               "Approved",   "DrugBank,ChEMBL,BindingDB",
-    "TRPV4",   "Ion_Channel",  "Small molecule", TRUE,     "No approved",                        "Phase II",   "ChEMBL,BindingDB",
-    "TRPM8",   "Ion_Channel",  "Small molecule", TRUE,     "No approved (menthol receptor)",     "Phase II",   "ChEMBL,BindingDB",
-    "CHRNA7",  "Ion_Channel",  "Small molecule", TRUE,     "Varenicline (partial agonist)",     "Approved",   "DrugBank,ChEMBL",
-    "P2RX7",   "Ion_Channel",  "Small molecule", TRUE,     "No approved (investig in oncology)", "Phase II",   "TTD,ChEMBL,BindingDB",
-    "CFTR",    "Ion_Channel",  "Small molecule", TRUE,     "Ivacaftor, Elexacaftor",            "Approved",   "DrugBank,TTD,ChEMBL",
-    "CLCN1",   "Ion_Channel",  "Small molecule", TRUE,     "No approved",                        "Preclinical","ChEMBL",
-    "ANO1",    "Ion_Channel",  "Small molecule", TRUE,     "No approved (TMEM16A, oncology)",    "Preclinical","TTD,ChEMBL"
+  # Cell-surface receptors & immune checkpoints
+  Immune_Checkpoint = c(
+    "CD274", "PDCD1LG2",                      # PD-L1, PD-L2 (atezolizumab)
+    "PDCD1",                                   # PD-1 (pembrolizumab)
+    "CTLA4",                                   # CTLA-4 (ipilimumab)
+    "LAG3", "HAVCR2", "TIGIT",               # emerging checkpoints
+    "CD47", "SIRPA",                           # "don't eat me" signal
+    "IDO1", "TDO2"                            # tryptophan metabolism (epacadostat)
   ),
   
-  # ==================================================================
-  # NUCLEAR HORMONE RECEPTORS — endocrine therapy
-  # ==================================================================
-  tibble::tribble(
-    ~SYMBOL,   ~Family,             ~Modality,        ~Surface, ~Approved_Drug,                      ~Dev_Stage,   ~DB_Sources,
-    "ESR1",    "Nuclear_Receptor",  "Small molecule / PROTAC", FALSE, "Tamoxifen, Fulvestrant, Elacestrant","Approved","DrugBank,TTD,ChEMBL,OT",
-    "ESR2",    "Nuclear_Receptor",  "Small molecule", FALSE,    "Tamoxifen",                          "Approved",   "DrugBank,ChEMBL",
-    "AR",      "Nuclear_Receptor",  "Small molecule", FALSE,    "Enzalutamide, Abiraterone, Darolutamide","Approved","DrugBank,TTD,ChEMBL,OT",
-    "NR3C1",   "Nuclear_Receptor",  "Small molecule", FALSE,    "Dexamethasone, Mifepristone",        "Approved",   "DrugBank,TTD,ChEMBL",
-    "NR3C2",   "Nuclear_Receptor",  "Small molecule", FALSE,    "Spironolactone, Finerenone",         "Approved",   "DrugBank,TTD,ChEMBL",
-    "PPARG",   "Nuclear_Receptor",  "Small molecule", FALSE,    "Pioglitazone",                       "Approved",   "DrugBank,TTD,ChEMBL",
-    "PPARA",   "Nuclear_Receptor",  "Small molecule", FALSE,    "Fenofibrate, Pemafibrate",           "Approved",   "DrugBank,ChEMBL",
-    "PPARD",   "Nuclear_Receptor",  "Small molecule", FALSE,    "Seladelpar (investigational)",        "Phase III",  "TTD,ChEMBL",
-    "VDR",     "Nuclear_Receptor",  "Small molecule", FALSE,    "Calcitriol",                         "Approved",   "DrugBank,ChEMBL",
-    "RARA",    "Nuclear_Receptor",  "Small molecule", FALSE,    "Tretinoin (ATRA)",                   "Approved",   "DrugBank,TTD,ChEMBL",
-    "RARB",    "Nuclear_Receptor",  "Small molecule", FALSE,    "Tretinoin",                          "Approved",   "DrugBank,ChEMBL",
-    "RARG",    "Nuclear_Receptor",  "Small molecule", FALSE,    "Tretinoin",                          "Approved",   "DrugBank,ChEMBL",
-    "RXRA",    "Nuclear_Receptor",  "Small molecule", FALSE,    "Bexarotene",                         "Approved",   "DrugBank,ChEMBL",
-    "RXRB",    "Nuclear_Receptor",  "Small molecule", FALSE,    "Bexarotene",                         "Approved",   "DrugBank,ChEMBL",
-    "NR1H4",   "Nuclear_Receptor",  "Small molecule", FALSE,    "Obeticholic acid (FXR agonist)",     "Approved",   "DrugBank,TTD,ChEMBL",
-    "NR1H3",   "Nuclear_Receptor",  "Small molecule", FALSE,    "No approved (LXR)",                   "Phase I",    "TTD,ChEMBL",
-    "THRA",    "Nuclear_Receptor",  "Small molecule", FALSE,    "Levothyroxine (agonist)",            "Approved",   "DrugBank,ChEMBL",
-    "THRB",    "Nuclear_Receptor",  "Small molecule", FALSE,    "Resmetirom",                         "Approved",   "DrugBank,TTD,ChEMBL",
-    "NR5A1",   "Nuclear_Receptor",  "Small molecule", FALSE,    "No approved (SF-1, adrenal-specific)","Preclinical","TTD,ChEMBL",
-    "NR0B1",   "Nuclear_Receptor",  "Small molecule", FALSE,    "No approved (DAX1, adrenal)",         "Preclinical","TTD",
-    "NR4A1",   "Nuclear_Receptor",  "Small molecule", FALSE,    "No approved (Nur77)",                 "Preclinical","ChEMBL",
-    "PGR",     "Nuclear_Receptor",  "Small molecule", FALSE,    "Mifepristone, Ulipristal",           "Approved",   "DrugBank,ChEMBL"
+  # Proteasome & protein homeostasis
+  Proteasome_Autophagy = c(
+    "PSMB5", "PSMB8", "PSMB9",               # proteasome subunits (bortezomib)
+    "PSMD1", "PSMD2",
+    "USP7", "USP14",                           # deubiquitinases
+    "UBA1",                                    # E1 ubiquitin (TAK-243)
+    "BCL2", "BCL2L1", "MCL1",                # anti-apoptotic (venetoclax)
+    "XIAP", "BIRC5"                           # IAP family
   ),
   
-  # ==================================================================
-  # PROTEASES — serine, cysteine, aspartyl, metalloproteases
-  # ==================================================================
-  tibble::tribble(
-    ~SYMBOL,   ~Family,     ~Modality,        ~Surface, ~Approved_Drug,                          ~Dev_Stage,   ~DB_Sources,
-    "MMP2",    "Protease",  "Small molecule", FALSE,    "No selective (broad-spectrum investig)", "Phase II",   "TTD,ChEMBL,BindingDB",
-    "MMP9",    "Protease",  "mAb / SM",       FALSE,    "Andecaliximab (mAb, investig)",         "Phase III",  "TTD,ChEMBL,BindingDB",
-    "MMP14",   "Protease",  "Small molecule", TRUE,     "No approved (MT1-MMP)",                  "Preclinical","ChEMBL,BindingDB",
-    "MMP7",    "Protease",  "Small molecule", FALSE,    "No approved",                            "Preclinical","ChEMBL,BindingDB",
-    "ADAM17",  "Protease",  "Small molecule", TRUE,     "No approved (TACE)",                     "Phase I",    "TTD,ChEMBL,BindingDB",
-    "ADAM10",  "Protease",  "Small molecule", TRUE,     "No approved",                            "Preclinical","ChEMBL,BindingDB",
-    "CTSD",    "Protease",  "Small molecule", FALSE,    "No approved (cathepsin D)",              "Preclinical","ChEMBL,BindingDB",
-    "CTSL",    "Protease",  "Small molecule", FALSE,    "No approved (cathepsin L)",              "Phase I",    "ChEMBL,BindingDB",
-    "CTSB",    "Protease",  "Small molecule", FALSE,    "No approved (cathepsin B)",              "Preclinical","ChEMBL,BindingDB",
-    "CTSS",    "Protease",  "Small molecule", FALSE,    "Petesicatib (investigational)",          "Phase II",   "TTD,ChEMBL",
-    "CASP3",   "Protease",  "Small molecule", FALSE,    "No approved (executioner caspase)",       "Preclinical","ChEMBL",
-    "CASP8",   "Protease",  "Small molecule", FALSE,    "No approved (initiator caspase)",         "Preclinical","ChEMBL",
-    "USP7",    "Protease",  "Small molecule", FALSE,    "FT671 (investigational, DUB)",           "Phase I",    "TTD,ChEMBL,BindingDB",
-    "USP14",   "Protease",  "Small molecule", FALSE,    "IU1 (research tool)",                    "Preclinical","ChEMBL,BindingDB",
-    "F2",      "Protease",  "Small molecule", FALSE,    "Dabigatran (thrombin)",                 "Approved",   "DrugBank,TTD,ChEMBL",
-    "F10",     "Protease",  "Small molecule", FALSE,    "Rivaroxaban, Apixaban (FXa)",           "Approved",   "DrugBank,TTD,ChEMBL",
-    "PLAU",    "Protease",  "Small molecule", TRUE,     "Amiloride (weak), Upamostat (investig)","Phase II",   "TTD,ChEMBL",
-    "PLAUR",   "Protease",  "mAb",            TRUE,     "No approved (uPAR, imaging agent)",      "Phase II",   "TTD,OT",
-    "PREP",    "Protease",  "Small molecule", FALSE,    "No approved (prolyl endopeptidase)",      "Phase II",   "ChEMBL,BindingDB",
-    "DPP4",    "Protease",  "Small molecule", TRUE,     "Sitagliptin, Vildagliptin",             "Approved",   "DrugBank,TTD,ChEMBL",
-    "ACE",     "Protease",  "Small molecule", TRUE,     "Lisinopril, Enalapril, Ramipril",       "Approved",   "DrugBank,TTD,ChEMBL",
-    "ACE2",    "Protease",  "mAb / soluble",  TRUE,     "No approved (COVID therapeutic target)", "Phase II",   "DrugBank,TTD,OT",
-    "TMPRSS2", "Protease",  "Small molecule", TRUE,     "Camostat (approved in Asia)",            "Approved",   "DrugBank,TTD,ChEMBL"
+  # Transporters & channels (pharmacologically relevant)
+  Transporter = c(
+    "ABCB1", "ABCG2", "ABCC1",               # ABC efflux (drug resistance)
+    "SLC7A11",                                 # xCT cystine/glutamate (erastin target)
+    "SLC1A5", "SLC7A5",                        # amino acid transporters
+    "SLC2A1", "SLC2A4",                        # glucose transporters
+    "ATP1A1", "ATP1B1"                        # Na/K-ATPase (digoxin target)
   ),
   
-  # ==================================================================
-  # PHOSPHATASES
-  # ==================================================================
-  tibble::tribble(
-    ~SYMBOL,   ~Family,        ~Modality,        ~Surface, ~Approved_Drug,                      ~Dev_Stage,   ~DB_Sources,
-    "PTPN11",  "Phosphatase",  "Small molecule", FALSE,    "TNO155 (SHP2, investigational)",     "Phase II",   "TTD,ChEMBL,BindingDB",
-    "PTPN1",   "Phosphatase",  "Small molecule", FALSE,    "Trodusquemine (PTP1B, investig)",    "Phase I",    "TTD,ChEMBL,BindingDB",
-    "PTPN2",   "Phosphatase",  "Small molecule", FALSE,    "ABBV-CLS-484 (investigational)",      "Phase I",    "TTD,ChEMBL",
-    "PPP2CA",  "Phosphatase",  "Small molecule", FALSE,    "LB-100 (PP2A, investigational)",      "Phase II",   "TTD,ChEMBL",
-    "DUSP1",   "Phosphatase",  "Small molecule", FALSE,    "No approved (MKP-1)",                  "Preclinical","ChEMBL",
-    "DUSP6",   "Phosphatase",  "Small molecule", FALSE,    "BCI (research tool, MKP-3)",           "Preclinical","ChEMBL",
-    "CDC25A",  "Phosphatase",  "Small molecule", FALSE,    "No approved (cell cycle phosphatase)", "Preclinical","ChEMBL,BindingDB",
-    "CDC25C",  "Phosphatase",  "Small molecule", FALSE,    "No approved",                          "Preclinical","ChEMBL"
-  ),
-  
-  # ==================================================================
-  # PHOSPHODIESTERASES (PDEs)
-  # ==================================================================
-  tibble::tribble(
-    ~SYMBOL,   ~Family, ~Modality,        ~Surface, ~Approved_Drug,                      ~Dev_Stage,   ~DB_Sources,
-    "PDE4A",   "PDE",   "Small molecule", FALSE,    "Apremilast, Roflumilast (PDE4)",    "Approved",   "DrugBank,ChEMBL,BindingDB",
-    "PDE4B",   "PDE",   "Small molecule", FALSE,    "Apremilast, Roflumilast",           "Approved",   "DrugBank,ChEMBL,BindingDB",
-    "PDE4D",   "PDE",   "Small molecule", FALSE,    "Apremilast",                        "Approved",   "DrugBank,ChEMBL",
-    "PDE5A",   "PDE",   "Small molecule", FALSE,    "Sildenafil, Tadalafil (PDE5)",      "Approved",   "DrugBank,ChEMBL,BindingDB",
-    "PDE3A",   "PDE",   "Small molecule", FALSE,    "Milrinone, Cilostazol (PDE3)",      "Approved",   "DrugBank,ChEMBL",
-    "PDE10A",  "PDE",   "Small molecule", FALSE,    "No approved (CNS target)",           "Phase II",   "TTD,ChEMBL,BindingDB"
-  ),
-  
-  # ==================================================================
-  # OXIDOREDUCTASES & METABOLIC ENZYMES (COX, LOX, CYP, DHFR, etc.)
-  # ==================================================================
-  tibble::tribble(
-    ~SYMBOL,   ~Family,            ~Modality,        ~Surface, ~Approved_Drug,                          ~Dev_Stage,   ~DB_Sources,
-    "PTGS2",   "Metabolic_Enzyme", "Small molecule", FALSE,    "Celecoxib (COX-2 selective)",           "Approved",   "DrugBank,TTD,ChEMBL",
-    "PTGS1",   "Metabolic_Enzyme", "Small molecule", FALSE,    "Aspirin, Ibuprofen (COX-1)",            "Approved",   "DrugBank,ChEMBL",
-    "ALOX5",   "Metabolic_Enzyme", "Small molecule", FALSE,    "Zileuton (5-LOX)",                      "Approved",   "DrugBank,ChEMBL",
-    "ALOX15",  "Metabolic_Enzyme", "Small molecule", FALSE,    "No approved (15-LOX)",                   "Preclinical","ChEMBL,BindingDB",
-    "HMGCR",   "Metabolic_Enzyme", "Small molecule", FALSE,    "Atorvastatin, Rosuvastatin (HMG-CoA)",  "Approved",   "DrugBank,TTD,ChEMBL",
-    "FDPS",    "Metabolic_Enzyme", "Small molecule", FALSE,    "Zoledronic acid (farnesyl PP synthase)", "Approved",   "DrugBank,ChEMBL",
-    "SCD",     "Metabolic_Enzyme", "Small molecule", FALSE,    "No approved (stearoyl-CoA desat)",       "Phase I",    "TTD,ChEMBL",
-    "FASN",    "Metabolic_Enzyme", "Small molecule", FALSE,    "TVB-2640 (investig, fatty acid synthase)","Phase II",  "TTD,ChEMBL,BindingDB",
-    "ACLY",    "Metabolic_Enzyme", "Small molecule", FALSE,    "Bempedoic acid (ATP citrate lyase)",    "Approved",   "DrugBank,TTD,ChEMBL",
-    "DHFR",    "Metabolic_Enzyme", "Small molecule", FALSE,    "Methotrexate, Pemetrexed",              "Approved",   "DrugBank,TTD,ChEMBL",
-    "TYMS",    "Metabolic_Enzyme", "Small molecule", FALSE,    "5-FU, Capecitabine, Pemetrexed",        "Approved",   "DrugBank,TTD,ChEMBL",
-    "RRM1",    "Metabolic_Enzyme", "Small molecule", FALSE,    "Gemcitabine",                           "Approved",   "DrugBank,TTD,ChEMBL",
-    "RRM2",    "Metabolic_Enzyme", "Small molecule", FALSE,    "Gemcitabine, Hydroxyurea",              "Approved",   "DrugBank,TTD,ChEMBL",
-    "DHODH",   "Metabolic_Enzyme", "Small molecule", FALSE,    "Leflunomide, Brequinar (investig)",     "Approved",   "DrugBank,TTD,ChEMBL",
-    "PKM",     "Metabolic_Enzyme", "Small molecule", FALSE,    "No approved (PKM2 activators)",          "Phase I",    "TTD,ChEMBL",
-    "LDHA",    "Metabolic_Enzyme", "Small molecule", FALSE,    "No approved (LDH-A inhibitors)",         "Preclinical","TTD,ChEMBL,BindingDB",
-    "LDHB",    "Metabolic_Enzyme", "Small molecule", FALSE,    "No approved",                            "Preclinical","ChEMBL",
-    "HK2",     "Metabolic_Enzyme", "Small molecule", FALSE,    "2-DG (investig), Lonidamine",           "Phase II",   "TTD,ChEMBL",
-    "GLS",     "Metabolic_Enzyme", "Small molecule", FALSE,    "CB-839 Telaglenastat (investig)",        "Phase II",   "TTD,ChEMBL,BindingDB",
-    "GOT1",    "Metabolic_Enzyme", "Small molecule", FALSE,    "No approved (transamination)",           "Preclinical","ChEMBL",
-    "NAMPT",   "Metabolic_Enzyme", "Small molecule", FALSE,    "FK866 / GMX1778 (investig, NAD+)",      "Phase II",   "TTD,ChEMBL,BindingDB",
-    "NNMT",    "Metabolic_Enzyme", "Small molecule", FALSE,    "No approved (nicotinamide N-methyl)",    "Preclinical","ChEMBL,BindingDB",
-    "NQO1",    "Metabolic_Enzyme", "Small molecule", FALSE,    "Beta-lapachone / IB-DNQ (investig)",     "Phase II",   "TTD,ChEMBL",
-    "CYP1A1",  "Metabolic_Enzyme", "Small molecule", FALSE,    "No approved (AhR-inducible CYP)",        "Preclinical","DrugBank,ChEMBL",
-    "CYP1B1",  "Metabolic_Enzyme", "Small molecule", FALSE,    "No approved",                            "Preclinical","ChEMBL",
-    "CYP3A4",  "Metabolic_Enzyme", "Small molecule", FALSE,    "Substrate of many drugs (PK relevance)", "Approved",  "DrugBank,ChEMBL",
-    "IMPDH2",  "Metabolic_Enzyme", "Small molecule", FALSE,    "Mycophenolate mofetil",                 "Approved",   "DrugBank,ChEMBL",
-    "GART",    "Metabolic_Enzyme", "Small molecule", FALSE,    "Pemetrexed (multi-target antifolate)",   "Approved",   "DrugBank,ChEMBL",
-    "SHMT2",   "Metabolic_Enzyme", "Small molecule", FALSE,    "No approved (serine metabolism)",         "Preclinical","TTD,ChEMBL",
-    "MTHFD2",  "Metabolic_Enzyme", "Small molecule", FALSE,    "No approved (1C metabolism, investig)",   "Preclinical","TTD,ChEMBL",
-    "IDO1",    "Metabolic_Enzyme", "Small molecule", FALSE,    "Epacadostat (investig), Linrodostat",   "Phase III",  "DrugBank,TTD,ChEMBL,OT",
-    "TDO2",    "Metabolic_Enzyme", "Small molecule", FALSE,    "No approved (tryptophan catabolism)",     "Phase I",    "TTD,ChEMBL"
-  ),
-  
-  # ==================================================================
-  # EPIGENETIC REGULATORS (HDACs, DNMTs, BET, writers/readers/erasers)
-  # ==================================================================
-  tibble::tribble(
-    ~SYMBOL,   ~Family,       ~Modality,        ~Surface, ~Approved_Drug,                          ~Dev_Stage,   ~DB_Sources,
-    "HDAC1",   "Epigenetic",  "Small molecule", FALSE,    "Vorinostat, Romidepsin, Panobinostat",  "Approved",   "DrugBank,TTD,ChEMBL,BindingDB",
-    "HDAC2",   "Epigenetic",  "Small molecule", FALSE,    "Vorinostat, Romidepsin",                "Approved",   "DrugBank,TTD,ChEMBL,BindingDB",
-    "HDAC3",   "Epigenetic",  "Small molecule", FALSE,    "Vorinostat (pan-HDAC)",                 "Approved",   "DrugBank,ChEMBL,BindingDB",
-    "HDAC4",   "Epigenetic",  "Small molecule", FALSE,    "Panobinostat (pan-HDAC)",               "Approved",   "DrugBank,ChEMBL",
-    "HDAC5",   "Epigenetic",  "Small molecule", FALSE,    "Panobinostat",                          "Approved",   "ChEMBL",
-    "HDAC6",   "Epigenetic",  "Small molecule", FALSE,    "Ricolinostat (HDAC6-selective, investig)","Phase II",  "TTD,ChEMBL,BindingDB",
-    "HDAC7",   "Epigenetic",  "Small molecule", FALSE,    "Panobinostat",                          "Approved",   "ChEMBL",
-    "HDAC8",   "Epigenetic",  "Small molecule", FALSE,    "PCI-34051 (HDAC8-selective, investig)", "Phase I",    "ChEMBL,BindingDB",
-    "HDAC9",   "Epigenetic",  "Small molecule", FALSE,    "Panobinostat",                          "Approved",   "ChEMBL",
-    "HDAC10",  "Epigenetic",  "Small molecule", FALSE,    "Panobinostat",                          "Approved",   "ChEMBL",
-    "HDAC11",  "Epigenetic",  "Small molecule", FALSE,    "No selective approved",                  "Preclinical","ChEMBL",
-    "SIRT1",   "Epigenetic",  "Small molecule", FALSE,    "Selisistat (investigational)",           "Phase II",   "TTD,ChEMBL,BindingDB",
-    "SIRT2",   "Epigenetic",  "Small molecule", FALSE,    "No approved",                            "Preclinical","ChEMBL,BindingDB",
-    "EZH2",    "Epigenetic",  "Small molecule", FALSE,    "Tazemetostat",                          "Approved",   "DrugBank,TTD,ChEMBL,OT",
-    "DNMT1",   "Epigenetic",  "Small molecule", FALSE,    "Azacitidine, Decitabine",               "Approved",   "DrugBank,TTD,ChEMBL",
-    "DNMT3A",  "Epigenetic",  "Small molecule", FALSE,    "Azacitidine, Decitabine",               "Approved",   "DrugBank,TTD,ChEMBL",
-    "DNMT3B",  "Epigenetic",  "Small molecule", FALSE,    "Decitabine",                            "Approved",   "DrugBank,ChEMBL",
-    "BRD4",    "Epigenetic",  "Small molecule / PROTAC", FALSE, "JQ1/BET-class (investig), dBET6 (PROTAC)","Phase II","TTD,ChEMBL,BindingDB",
-    "BRD2",    "Epigenetic",  "Small molecule", FALSE,    "JQ1/BET-class (investig)",              "Phase II",   "ChEMBL,BindingDB",
-    "BRD3",    "Epigenetic",  "Small molecule", FALSE,    "JQ1/BET-class (investig)",              "Phase II",   "ChEMBL,BindingDB",
-    "KDM1A",   "Epigenetic",  "Small molecule", FALSE,    "Iadademstat (investig, LSD1)",          "Phase II",   "TTD,ChEMBL,BindingDB",
-    "KDM5A",   "Epigenetic",  "Small molecule", FALSE,    "No approved (JARID1A)",                  "Preclinical","ChEMBL",
-    "KDM5B",   "Epigenetic",  "Small molecule", FALSE,    "No approved (JARID1B)",                  "Preclinical","ChEMBL",
-    "KAT2A",   "Epigenetic",  "Small molecule", FALSE,    "No approved (GCN5)",                     "Preclinical","ChEMBL",
-    "KAT6A",   "Epigenetic",  "Small molecule", FALSE,    "PF-9363 (investigational)",              "Phase I",    "TTD,ChEMBL",
-    "PRMT1",   "Epigenetic",  "Small molecule", FALSE,    "GSK3368715 (investigational)",           "Phase I",    "TTD,ChEMBL",
-    "PRMT5",   "Epigenetic",  "Small molecule", FALSE,    "GSK3326595 (investigational)",           "Phase II",   "TTD,ChEMBL",
-    "IDH1",    "Epigenetic",  "Small molecule", FALSE,    "Ivosidenib",                            "Approved",   "DrugBank,TTD,ChEMBL,OT",
-    "IDH2",    "Epigenetic",  "Small molecule", FALSE,    "Enasidenib",                            "Approved",   "DrugBank,TTD,ChEMBL,OT",
-    "SMARCA4", "Epigenetic",  "Small molecule", FALSE,    "No approved (SWI/SNF context-dependent)","Phase I",    "TTD,OT",
-    "SMARCB1", "Epigenetic",  "Small molecule", FALSE,    "No approved (synthetic lethal)",          "Preclinical","TTD,OT",
-    "ARID1A",  "Epigenetic",  "Small molecule", FALSE,    "No approved (synthetic lethal w/ EZH2)", "Preclinical","TTD,OT"
-  ),
-  
-  # ==================================================================
-  # CHAPERONES (HSP90, HSP70)
-  # ==================================================================
-  tibble::tribble(
-    ~SYMBOL,     ~Family,      ~Modality,        ~Surface, ~Approved_Drug,                      ~Dev_Stage,   ~DB_Sources,
-    "HSP90AA1",  "Chaperone",  "Small molecule", FALSE,    "Tanespimycin (17-AAG, investig)",   "Phase III",  "TTD,ChEMBL,BindingDB",
-    "HSP90AB1",  "Chaperone",  "Small molecule", FALSE,    "Ganetespib (investig)",              "Phase III",  "TTD,ChEMBL,BindingDB",
-    "HSP90B1",   "Chaperone",  "Small molecule", FALSE,    "No approved (GRP94)",                 "Preclinical","ChEMBL,BindingDB",
-    "HSPA5",     "Chaperone",  "Small molecule / mAb", TRUE,"No approved (GRP78/BiP, surface)", "Phase I",    "TTD,ChEMBL",
-    "HSPA4",     "Chaperone",  "Small molecule", FALSE,    "No approved (HSP70)",                 "Preclinical","ChEMBL",
-    "TRAP1",     "Chaperone",  "Small molecule", FALSE,    "Gamitrinib (investig, mito HSP90)",  "Phase I",    "TTD,ChEMBL"
-  ),
-  
-  # ==================================================================
-  # STRUCTURAL / CYTOSKELETAL (tubulins = taxane, vinca targets)
-  # ==================================================================
-  tibble::tribble(
-    ~SYMBOL,   ~Family,        ~Modality,        ~Surface, ~Approved_Drug,                          ~Dev_Stage,   ~DB_Sources,
-    "TUBB",    "Cytoskeletal", "Small molecule", FALSE,    "Paclitaxel, Docetaxel (taxanes)",       "Approved",   "DrugBank,TTD,ChEMBL",
-    "TUBB3",   "Cytoskeletal", "Small molecule", FALSE,    "Paclitaxel (resistance marker)",        "Approved",   "DrugBank,ChEMBL",
-    "TUBA1A",  "Cytoskeletal", "Small molecule", FALSE,    "Vincristine, Vinblastine",              "Approved",   "DrugBank,ChEMBL",
-    "TUBA1B",  "Cytoskeletal", "Small molecule", FALSE,    "Vincristine, Vinblastine",              "Approved",   "DrugBank,ChEMBL",
-    "KIF11",   "Cytoskeletal", "Small molecule", FALSE,    "Ispinesib (investig, Eg5 kinesin)",     "Phase II",   "TTD,ChEMBL,BindingDB",
-    "DYNC1H1", "Cytoskeletal", "Small molecule", FALSE,    "Ciliobrevin (research tool, dynein)",   "Preclinical","ChEMBL"
-  ),
-  
-  # ==================================================================
-  # DNA / RNA PROCESSING (topoisomerases, PARP, helicases, splicing)
-  # ==================================================================
-  tibble::tribble(
-    ~SYMBOL,   ~Family,         ~Modality,        ~Surface, ~Approved_Drug,                          ~Dev_Stage,   ~DB_Sources,
-    "TOP1",    "DNA_RNA_Proc",  "Small molecule", FALSE,    "Irinotecan, Topotecan, Deruxtecan",    "Approved",   "DrugBank,TTD,ChEMBL",
-    "TOP2A",   "DNA_RNA_Proc",  "Small molecule", FALSE,    "Doxorubicin, Etoposide, Mitoxantrone", "Approved",   "DrugBank,TTD,ChEMBL,OT",
-    "TOP2B",   "DNA_RNA_Proc",  "Small molecule", FALSE,    "Doxorubicin (cardiotoxicity link)",    "Approved",   "DrugBank,ChEMBL",
-    "PARP1",   "DNA_RNA_Proc",  "Small molecule", FALSE,    "Olaparib, Rucaparib, Niraparib, Talazoparib","Approved","DrugBank,TTD,ChEMBL,OT",
-    "PARP2",   "DNA_RNA_Proc",  "Small molecule", FALSE,    "Olaparib, Niraparib",                  "Approved",   "DrugBank,ChEMBL",
-    "PARP3",   "DNA_RNA_Proc",  "Small molecule", FALSE,    "No selective approved",                  "Preclinical","ChEMBL",
-    "POLA1",   "DNA_RNA_Proc",  "Small molecule", FALSE,    "Aphidicolin (research tool)",           "Preclinical","ChEMBL",
-    "POLE",    "DNA_RNA_Proc",  "Small molecule", FALSE,    "No approved (polymerase epsilon)",       "Preclinical","OT",
-    "POLB",    "DNA_RNA_Proc",  "Small molecule", FALSE,    "No approved (polymerase beta)",          "Preclinical","ChEMBL",
-    "WRN",     "DNA_RNA_Proc",  "Small molecule", FALSE,    "No approved (Werner helicase, MSI-H SL)","Phase I",   "TTD,OT",
-    "SF3B1",   "DNA_RNA_Proc",  "Small molecule", FALSE,    "H3B-8800 (spliceosome, investig)",      "Phase I",    "TTD,ChEMBL",
-    "DDX3X",   "DNA_RNA_Proc",  "Small molecule", FALSE,    "RK-33 (investig)",                      "Preclinical","ChEMBL"
-  ),
-  
-  # ==================================================================
-  # IMMUNE CHECKPOINTS & SURFACE RECEPTORS (mAb, ADC, bispecific, CAR-T)
-  # ==================================================================
-  tibble::tribble(
-    ~SYMBOL,    ~Family,              ~Modality,                ~Surface, ~Approved_Drug,                          ~Dev_Stage,   ~DB_Sources,
-    "CD274",    "Immune_Checkpoint",  "mAb",                   TRUE,     "Atezolizumab, Durvalumab (PD-L1)",      "Approved",   "DrugBank,TTD,OT",
-    "PDCD1LG2", "Immune_Checkpoint", "mAb",                   TRUE,     "(PD-L2, co-targeted)",                  "Phase II",   "TTD,OT",
-    "PDCD1",    "Immune_Checkpoint",  "mAb",                   TRUE,     "Pembrolizumab, Nivolumab (PD-1)",       "Approved",   "DrugBank,TTD,OT",
-    "CTLA4",    "Immune_Checkpoint",  "mAb",                   TRUE,     "Ipilimumab, Tremelimumab",              "Approved",   "DrugBank,TTD,OT",
-    "LAG3",     "Immune_Checkpoint",  "mAb",                   TRUE,     "Relatlimab",                            "Approved",   "DrugBank,TTD,OT",
-    "HAVCR2",   "Immune_Checkpoint",  "mAb",                   TRUE,     "Sabatolimab (investig)",                 "Phase III",  "TTD,OT",
-    "TIGIT",    "Immune_Checkpoint",  "mAb",                   TRUE,     "Tiragolumab (investig)",                 "Phase III",  "TTD,OT",
-    "CD47",     "Immune_Checkpoint",  "mAb",                   TRUE,     "Magrolimab (investig)",                  "Phase III",  "TTD,OT,ChEMBL",
-    "SIRPA",    "Immune_Checkpoint",  "mAb",                   TRUE,     "Evorpacept (investig)",                  "Phase II",   "TTD,OT",
-    "TNFRSF9",  "Immune_Checkpoint",  "mAb (agonist)",         TRUE,     "Utomilumab (4-1BB, investig)",           "Phase II",   "TTD,OT",
-    "ICOS",     "Immune_Checkpoint",  "mAb (agonist)",         TRUE,     "Vopratelimab (investig)",                "Phase II",   "TTD,OT",
-    "VISTA",    "Immune_Checkpoint",  "mAb",                   TRUE,     "CI-8993 (investig)",                     "Phase I",    "TTD,OT",
-    "NECTIN4",  "Surface_Target",     "ADC",                   TRUE,     "Enfortumab vedotin (ADC)",              "Approved",   "DrugBank,TTD,OT",
-    "TROP2",    "Surface_Target",     "ADC",                   TRUE,     "Sacituzumab govitecan (ADC)",           "Approved",   "DrugBank,TTD,OT",
-    "CEACAM5",  "Surface_Target",     "ADC / bispecific",      TRUE,     "Tusamitamab ravtansine (ADC)",          "Phase III",  "TTD,OT,ChEMBL",
-    "FOLR1",    "Surface_Target",     "ADC",                   TRUE,     "Mirvetuximab soravtansine (ADC)",       "Approved",   "DrugBank,TTD,OT",
-    "MSLN",     "Surface_Target",     "ADC / CAR-T",           TRUE,     "Anetumab ravtansine (investig)",         "Phase II",   "TTD,OT,ChEMBL",
-    "DLL3",     "Surface_Target",     "ADC / bispecific",      TRUE,     "Tarlatamab (bispecific)",               "Approved",   "DrugBank,TTD,OT",
-    "CD276",    "Surface_Target",     "ADC / CAR-T",           TRUE,     "MGC018 (ADC, investig)",                 "Phase II",   "TTD,OT",
-    "EPCAM",    "Surface_Target",     "mAb / bispecific",      TRUE,     "Catumaxomab (bispecific)",              "Approved",   "DrugBank,TTD,OT",
-    "GPC3",     "Surface_Target",     "mAb / CAR-T",           TRUE,     "Codrituzumab (investig)",                "Phase II",   "TTD,OT",
-    "CLDN18",   "Surface_Target",     "mAb / ADC",             TRUE,     "Zolbetuximab",                          "Approved",   "DrugBank,TTD,OT",
-    "CLDN6",    "Surface_Target",     "ADC / CAR-T",           TRUE,     "CLDN6 CAR-T (investig)",                 "Phase I/II", "TTD,OT",
-    "MUC1",     "Surface_Target",     "ADC / CAR-T",           TRUE,     "Multiple investig agents",              "Phase II",   "TTD,OT,ChEMBL",
-    "MUC16",    "Surface_Target",     "ADC",                   TRUE,     "DMUC5754A (investig)",                   "Phase I",    "TTD,OT",
-    "CD70",     "Surface_Target",     "ADC / mAb",             TRUE,     "Cusatuzumab (investig)",                 "Phase II",   "TTD,OT",
-    "CD33",     "Surface_Target",     "ADC",                   TRUE,     "Gemtuzumab ozogamicin (ADC)",           "Approved",   "DrugBank,TTD,OT",
-    "CD22",     "Surface_Target",     "ADC",                   TRUE,     "Inotuzumab ozogamicin (ADC)",           "Approved",   "DrugBank,TTD,OT",
-    "CD19",     "Surface_Target",     "ADC / CAR-T / bispecific", TRUE,  "Loncastuximab tesirine, Brexu-cel",    "Approved",   "DrugBank,TTD,OT",
-    "GPNMB",    "Surface_Target",     "ADC",                   TRUE,     "Glembatumumab vedotin (investig)",       "Phase II",   "TTD,OT,ChEMBL",
-    "TF",       "Surface_Target",     "ADC",                   TRUE,     "Tisotumab vedotin (ADC)",               "Approved",   "DrugBank,TTD,OT",
-    "B2M",      "Surface_Target",     "mAb",                   TRUE,     "No approved (beta-2-microglobulin)",     "Preclinical","OT",
-    "CD44",     "Surface_Target",     "mAb / ADC",             TRUE,     "Bivatuzumab (investig)",                 "Phase I",    "TTD,OT",
-    "ITGAV",    "Surface_Target",     "mAb",                   TRUE,     "Abituzumab (investig)",                  "Phase II",   "TTD,ChEMBL",
-    "ITGB3",    "Surface_Target",     "mAb / SM",              TRUE,     "Abciximab (antiplatelet), Cilengitide", "Approved",   "DrugBank,TTD,ChEMBL"
-  ),
-  
-  # ==================================================================
-  # LIGANDS / GROWTH FACTORS (targeted by traps, mAbs, decoy receptors)
-  # ==================================================================
-  tibble::tribble(
-    ~SYMBOL,   ~Family,          ~Modality,            ~Surface, ~Approved_Drug,                       ~Dev_Stage,   ~DB_Sources,
-    "VEGFA",   "Growth_Factor",  "mAb / trap",         FALSE,    "Bevacizumab, Aflibercept (trap)",   "Approved",   "DrugBank,TTD,OT",
-    "VEGFB",   "Growth_Factor",  "mAb",                FALSE,    "No selective approved",              "Preclinical","OT",
-    "VEGFC",   "Growth_Factor",  "mAb",                FALSE,    "No selective approved",              "Preclinical","OT",
-    "TNF",     "Growth_Factor",  "mAb",                FALSE,    "Infliximab, Adalimumab, Etanercept","Approved",   "DrugBank,TTD,OT",
-    "IL6",     "Growth_Factor",  "mAb",                FALSE,    "Tocilizumab (anti-IL6R), Siltuximab","Approved",  "DrugBank,TTD,OT",
-    "IL1B",    "Growth_Factor",  "mAb",                FALSE,    "Canakinumab (anti-IL-1beta)",       "Approved",   "DrugBank,TTD,OT",
-    "IL1A",    "Growth_Factor",  "mAb",                FALSE,    "Bermekimab (investig)",              "Phase II",   "TTD,OT",
-    "IL2",     "Growth_Factor",  "Recombinant / IL-2 variant", FALSE, "Aldesleukin, Bempegaldesleukin","Approved",  "DrugBank,TTD,OT",
-    "IL4",     "Growth_Factor",  "mAb",                FALSE,    "Dupilumab (anti-IL4R/IL13)",        "Approved",   "DrugBank,TTD,OT",
-    "IL13",    "Growth_Factor",  "mAb",                FALSE,    "Tralokinumab",                      "Approved",   "DrugBank,TTD,OT",
-    "IL17A",   "Growth_Factor",  "mAb",                FALSE,    "Secukinumab, Ixekizumab",           "Approved",   "DrugBank,TTD,OT",
-    "TGFB1",   "Growth_Factor",  "mAb / trap",         FALSE,    "Bintrafusp alfa (PD-L1/TGFb trap)", "Phase III",  "TTD,OT",
-    "TGFB2",   "Growth_Factor",  "ASO",                FALSE,    "Trabedersen (investig, ASO)",         "Phase II",   "TTD,OT",
-    "EGF",     "Growth_Factor",  "mAb (indirect via EGFR)", FALSE,"Cetuximab (anti-EGFR)",            "Approved",   "DrugBank,OT",
-    "HGF",     "Growth_Factor",  "mAb",                FALSE,    "Rilotumumab (investig)",              "Phase III",  "TTD,OT",
-    "IGF1",    "Growth_Factor",  "mAb",                FALSE,    "Mecasermin (recomb IGF-1)",          "Approved",   "DrugBank,TTD",
-    "IGF2",    "Growth_Factor",  "mAb",                FALSE,    "Xentuzumab (anti-IGF-1/2, investig)","Phase II",  "TTD,OT,ChEMBL",
-    "ANGPT2",  "Growth_Factor",  "mAb / bispecific",   FALSE,    "Faricimab (anti-VEGF-A/Ang-2)",     "Approved",   "DrugBank,TTD,OT",
-    "CSF2",    "Growth_Factor",  "mAb",                FALSE,    "Namilumab (investig)",                "Phase II",   "TTD,OT",
-    "GDF15",   "Growth_Factor",  "mAb",                FALSE,    "Ponsegromab (investig, cachexia)",    "Phase II",   "TTD,OT",
-    "RANKL",   "Growth_Factor",  "mAb",                FALSE,    "Denosumab (anti-RANKL)",            "Approved",   "DrugBank,TTD,OT",
-    "TNFSF11", "Growth_Factor",  "mAb",                FALSE,    "Denosumab",                         "Approved",   "DrugBank,TTD,OT"
-  ),
-  
-  # ==================================================================
-  # PROTEASOME, UBIQUITIN, & APOPTOSIS REGULATORS
-  # ==================================================================
-  tibble::tribble(
-    ~SYMBOL,   ~Family,                  ~Modality,        ~Surface, ~Approved_Drug,                          ~Dev_Stage,   ~DB_Sources,
-    "PSMB5",   "Proteasome_Apoptosis",   "Small molecule", FALSE,    "Bortezomib, Carfilzomib, Ixazomib",    "Approved",   "DrugBank,TTD,ChEMBL",
-    "PSMB8",   "Proteasome_Apoptosis",   "Small molecule", FALSE,    "Carfilzomib (immunoproteasome)",        "Approved",   "DrugBank,ChEMBL",
-    "PSMB9",   "Proteasome_Apoptosis",   "Small molecule", FALSE,    "Carfilzomib",                           "Approved",   "DrugBank,ChEMBL",
-    "UBA1",    "Proteasome_Apoptosis",   "Small molecule", FALSE,    "TAK-243 (investig, E1 ubiquitin)",      "Phase I",    "TTD,ChEMBL",
-    "UBE2I",   "Proteasome_Apoptosis",   "Small molecule", FALSE,    "TAK-981 (investig, SUMOylation E2)",    "Phase II",   "TTD,ChEMBL",
-    "NEDD8",   "Proteasome_Apoptosis",   "Small molecule", FALSE,    "Pevonedistat (investig, NAE)",          "Phase III",  "DrugBank,TTD,ChEMBL",
-    "BCL2",    "Proteasome_Apoptosis",   "Small molecule", FALSE,    "Venetoclax",                            "Approved",   "DrugBank,TTD,ChEMBL,OT",
-    "BCL2L1",  "Proteasome_Apoptosis",   "Small molecule", FALSE,    "Navitoclax (investig)",                  "Phase III",  "TTD,ChEMBL,BindingDB",
-    "MCL1",    "Proteasome_Apoptosis",   "Small molecule", FALSE,    "AMG-176, AZD5991 (investig)",            "Phase I",    "TTD,ChEMBL,BindingDB",
-    "XIAP",    "Proteasome_Apoptosis",   "Small molecule", FALSE,    "Xevinapant (investig)",                  "Phase III",  "TTD,ChEMBL",
-    "BIRC5",   "Proteasome_Apoptosis",   "Small molecule / ASO", FALSE,"YM155, LY2181308 (investig)",         "Phase II",   "TTD,ChEMBL",
-    "MDM2",    "Proteasome_Apoptosis",   "Small molecule", FALSE,    "Idasanutlin, Milademetan (investig)",   "Phase III",  "DrugBank,TTD,ChEMBL,OT",
-    "MDM4",    "Proteasome_Apoptosis",   "Small molecule", FALSE,    "ALRN-6924 (investig)",                   "Phase II",   "TTD,ChEMBL",
-    "VHL",     "Proteasome_Apoptosis",   "PROTAC (E3 ligase)", FALSE,"Used as PROTAC E3 handle",             "Approved",   "DrugBank,ChEMBL",
-    "CRBN",    "Proteasome_Apoptosis",   "Molecular glue / PROTAC", FALSE, "Lenalidomide, Pomalidomide (cereblon)",  "Approved", "DrugBank,TTD,ChEMBL,OT"
-  ),
-  
-  # ==================================================================
-  # TRANSPORTERS & EFFLUX PUMPS
-  # ==================================================================
-  tibble::tribble(
-    ~SYMBOL,    ~Family,       ~Modality,        ~Surface, ~Approved_Drug,                          ~Dev_Stage,   ~DB_Sources,
-    "ABCB1",    "Transporter", "Small molecule", TRUE,     "Tariquidar (modulator, investig)",      "Phase III",  "DrugBank,TTD,ChEMBL",
-    "ABCG2",    "Transporter", "Small molecule", TRUE,     "Fumitremorgin C (research tool)",       "Preclinical","DrugBank,ChEMBL,BindingDB",
-    "ABCC1",    "Transporter", "Small molecule", TRUE,     "MK-571 (research tool)",                "Preclinical","DrugBank,ChEMBL",
-    "SLC7A11",  "Transporter", "Small molecule", TRUE,     "Erastin, Sulfasalazine (xCT, ferroptosis)","Phase II","TTD,ChEMBL,BindingDB",
-    "SLC7A5",   "Transporter", "Small molecule", TRUE,     "JPH203 (investig, LAT1)",               "Phase II",   "TTD,ChEMBL",
-    "SLC1A5",   "Transporter", "Small molecule", TRUE,     "V-9302 (investig, ASCT2)",              "Preclinical","TTD,ChEMBL",
-    "SLC2A1",   "Transporter", "Small molecule", TRUE,     "BAY-876 (investig, GLUT1)",             "Preclinical","TTD,ChEMBL",
-    "SLC6A4",   "Transporter", "Small molecule", TRUE,     "Fluoxetine, Sertraline (SERT)",         "Approved",   "DrugBank,ChEMBL",
-    "SLC6A3",   "Transporter", "Small molecule", TRUE,     "Methylphenidate, Bupropion (DAT)",      "Approved",   "DrugBank,ChEMBL",
-    "SLC12A1",  "Transporter", "Small molecule", TRUE,     "Furosemide (NKCC2)",                    "Approved",   "DrugBank,ChEMBL",
-    "SLC12A3",  "Transporter", "Small molecule", TRUE,     "Hydrochlorothiazide (NCC)",             "Approved",   "DrugBank,ChEMBL",
-    "SLC22A6",  "Transporter", "Small molecule", TRUE,     "Probenecid (OAT1)",                     "Approved",   "DrugBank,ChEMBL",
-    "ATP1A1",   "Transporter", "Small molecule", TRUE,     "Digoxin (Na/K-ATPase)",                 "Approved",   "DrugBank,ChEMBL"
-  ),
-  
-  # ==================================================================
-  # SIGNALLING HUBS (RAS, MYC, Wnt, Notch, Hedgehog, TP53, etc.)
-  # ==================================================================
-  tibble::tribble(
-    ~SYMBOL,   ~Family,           ~Modality,        ~Surface, ~Approved_Drug,                          ~Dev_Stage,   ~DB_Sources,
-    "TP53",    "Signalling_Hub",  "Small molecule", FALSE,    "No approved (p53 reactivation investig)","Phase II",  "TTD,OT,ChEMBL",
-    "CTNNB1",  "Signalling_Hub",  "Small molecule", FALSE,    "No approved (beta-catenin)",             "Phase I",    "TTD,OT",
-    "APC",     "Signalling_Hub",  "Small molecule", FALSE,    "No approved (tumour suppressor)",         "Preclinical","OT",
-    "NOTCH1",  "Signalling_Hub",  "mAb / SM",       TRUE,     "GSI (gamma-secretase, investig)",        "Phase II",   "TTD,ChEMBL,BindingDB",
-    "NOTCH2",  "Signalling_Hub",  "mAb",            TRUE,     "Tarextumab (investig)",                  "Phase II",   "TTD,OT",
-    "DLL4",    "Signalling_Hub",  "mAb / bispecific",TRUE,    "Navicixizumab (anti-DLL4/VEGF, investig)","Phase II",  "TTD,OT",
-    "GLI1",    "Signalling_Hub",  "Small molecule", FALSE,    "GANT61 (investig)",                      "Preclinical","ChEMBL",
-    "KRAS",    "Signalling_Hub",  "Small molecule", FALSE,    "Sotorasib (G12C), Adagrasib",           "Approved",   "DrugBank,TTD,ChEMBL,OT",
-    "NRAS",    "Signalling_Hub",  "Small molecule", FALSE,    "No approved (indirect via MEK)",          "Preclinical","TTD,OT",
-    "HRAS",    "Signalling_Hub",  "Small molecule", FALSE,    "Tipifarnib (FTI, investig)",             "Phase II",   "TTD,ChEMBL",
-    "MYC",     "Signalling_Hub",  "Small molecule", FALSE,    "Omomyc (investig)",                      "Phase I",    "TTD,OT,ChEMBL",
-    "MYCN",    "Signalling_Hub",  "Small molecule", FALSE,    "No approved (indirect approaches)",       "Preclinical","TTD,OT",
-    "HIF1A",   "Signalling_Hub",  "Small molecule", FALSE,    "No approved (HIF-1a)",                    "Phase II",   "TTD,ChEMBL",
-    "EPAS1",   "Signalling_Hub",  "Small molecule", FALSE,    "Belzutifan (HIF-2a)",                   "Approved",   "DrugBank,TTD,ChEMBL,OT",
-    "NFE2L2",  "Signalling_Hub",  "Small molecule", FALSE,    "No approved (NRF2)",                      "Preclinical","TTD,OT",
-    "KEAP1",   "Signalling_Hub",  "Small molecule", FALSE,    "No approved (synthetic lethal w/ NRF2)",  "Preclinical","TTD,OT",
-    "STAT3",   "Signalling_Hub",  "Small molecule", FALSE,    "Napabucasin (investig)",                  "Phase III",  "TTD,ChEMBL,BindingDB",
-    "STAT5A",  "Signalling_Hub",  "Small molecule", FALSE,    "No approved (targeted via JAK)",           "Preclinical","ChEMBL",
-    "TERT",    "Signalling_Hub",  "Small molecule", FALSE,    "Imetelstat (telomerase)",                "Approved",   "DrugBank,TTD,OT",
-    "RB1",     "Signalling_Hub",  "Small molecule", FALSE,    "No approved (tumour suppressor, CDK4/6 context)","Preclinical","OT",
-    "STK3",    "Signalling_Hub",  "Small molecule", FALSE,    "No approved (Hippo / MST2)",              "Preclinical","ChEMBL",
-    "YAP1",    "Signalling_Hub",  "Small molecule", FALSE,    "No approved (Hippo effector)",            "Phase I",    "TTD,OT",
-    "WWTR1",   "Signalling_Hub",  "Small molecule", FALSE,    "No approved (TAZ, Hippo)",                "Preclinical","TTD,OT"
-  ),
-  
-  # ==================================================================
-  # ACT-SPECIFIC TARGETS (steroidogenesis, adrenal biology)
-  # ==================================================================
-  tibble::tribble(
-    ~SYMBOL,    ~Family,          ~Modality,        ~Surface, ~Approved_Drug,                          ~Dev_Stage,   ~DB_Sources,
-    "CYP11A1",  "ACT_Relevant",  "Small molecule", FALSE,    "Mitotane (adrenolytic)",                "Approved",   "DrugBank,TTD",
-    "CYP11B1",  "ACT_Relevant",  "Small molecule", FALSE,    "Osilodrostat, Metyrapone",              "Approved",   "DrugBank,TTD,ChEMBL",
-    "CYP11B2",  "ACT_Relevant",  "Small molecule", FALSE,    "Osilodrostat",                          "Approved",   "DrugBank,TTD,ChEMBL",
-    "CYP17A1",  "ACT_Relevant",  "Small molecule", FALSE,    "Abiraterone",                           "Approved",   "DrugBank,TTD,ChEMBL,OT",
-    "CYP19A1",  "ACT_Relevant",  "Small molecule", FALSE,    "Letrozole, Anastrozole (aromatase)",    "Approved",   "DrugBank,TTD,ChEMBL",
-    "CYP21A2",  "ACT_Relevant",  "Small molecule", FALSE,    "No approved (21-hydroxylase)",           "Preclinical","DrugBank",
-    "HSD3B2",   "ACT_Relevant",  "Small molecule", FALSE,    "Trilostane",                            "Approved",   "DrugBank,ChEMBL",
-    "STAR",     "ACT_Relevant",  "Small molecule", FALSE,    "No approved (steroid transport)",         "Preclinical","TTD",
-    "NR5A1",    "ACT_Relevant",  "Small molecule", FALSE,    "No approved (SF-1, adrenal master reg)", "Preclinical","TTD,ChEMBL",
-    "NR0B1",    "ACT_Relevant",  "Small molecule", FALSE,    "No approved (DAX1)",                     "Preclinical","TTD",
-    "MC2R",     "ACT_Relevant",  "Small molecule", TRUE,     "No approved (ACTH receptor)",            "Preclinical","TTD,ChEMBL",
-    "SULT2A1",  "ACT_Relevant",  "Small molecule", FALSE,    "No approved (DHEA sulfotransferase)",    "Preclinical","ChEMBL"
+  # Key signalling hubs with emerging therapeutics
+  Signalling_Hub = c(
+    "TP53", "MDM2", "MDM4",                   # p53 axis (nutlin-3, idasanutlin)
+    "CTNNB1",                                  # β-catenin
+    "NOTCH1", "NOTCH2",                        # Notch (gamma-secretase inhibitors)
+    "SMO", "GLI1",                             # Hedgehog (vismodegib)
+    "NRAS", "KRAS", "HRAS",                   # RAS (sotorasib for KRAS G12C)
+    "MYC", "MYCN",                             # Myc (indirect targets)
+    "TERT",                                    # telomerase
+    "NFE2L2",                                  # NRF2
+    "HIF1A", "EPAS1",                          # HIF (belzutifan)
+    "STAT3", "STAT5A", "STAT5B"               # STAT (ruxolitinib via JAK)
   )
 )
 
-# ---- De-duplicate & prioritise ----
-# If a protein appears in multiple families (e.g., SMO in both GPCR & Signalling_Hub),
-# keep the entry with the highest clinical development stage.
-dev_stage_rank <- c("Approved" = 1, "Phase III" = 2, "Phase II" = 3,
-                    "Phase I/II" = 4, "Phase I" = 5, "Preclinical" = 6)
+# Flatten all druggable targets into a lookup table
+druggable_lookup <- dplyr::bind_rows(
+  lapply(names(druggable_families), function(fam) {
+    tibble(SYMBOL = druggable_families[[fam]], Family = fam)
+  })
+) %>%
+  dplyr::distinct(SYMBOL, .keep_all = TRUE)
 
-drug_target_db <- drug_target_db %>%
-  dplyr::mutate(dev_rank = dplyr::coalesce(dev_stage_rank[Dev_Stage], 7L)) %>%
-  dplyr::arrange(SYMBOL, dev_rank) %>%
-  dplyr::group_by(SYMBOL) %>%
-  dplyr::summarise(
-    Family        = dplyr::first(Family),
-    Modality      = paste(unique(Modality), collapse = " / "),
-    Surface       = any(Surface),
-    Approved_Drug = paste(unique(Approved_Drug), collapse = "; "),
-    Dev_Stage     = dplyr::first(Dev_Stage),
-    DB_Sources    = paste(unique(unlist(strsplit(DB_Sources, ","))), collapse = ","),
-    .groups       = "drop"
-  )
+message("Curated druggable target list: ", nrow(druggable_lookup), " proteins in ",
+        length(druggable_families), " families")
 
-message("Multi-database drug-target annotation: ", nrow(drug_target_db), " unique targets")
-message("  Sources: DrugBank, TTD, Open Targets, ChEMBL, BindingDB")
-message("  Families: ", paste(sort(unique(drug_target_db$Family)), collapse = ", "))
-message("  Surface proteins (ADC/mAb eligible): ", sum(drug_target_db$Surface))
-message("  Approved-drug targets: ", sum(drug_target_db$Dev_Stage == "Approved"))
-
-write.csv(drug_target_db,
-          file.path(SEC9_DIR, "9.2_drug_target_database_full.csv"),
-          row.names = FALSE)
-
-# ---- 9.2.2  Map drug targets onto DE results (tumor vs normal) ----
-message("\n---- 9.2.2  Mapping onto DE results ----")
-
+# Map onto DE results (tumor vs normal)
 de_druggable <- results %>%
   dplyr::filter(!is.na(SYMBOL), SYMBOL != "") %>%
-  dplyr::inner_join(drug_target_db, by = "SYMBOL") %>%
+  dplyr::inner_join(druggable_lookup, by = "SYMBOL") %>%
   dplyr::arrange(adj.P.Val)
 
 de_druggable_sig <- de_druggable %>%
@@ -6616,11 +5076,11 @@ write.csv(de_druggable_sig,
 family_summary <- de_druggable_sig %>%
   dplyr::group_by(Family) %>%
   dplyr::summarise(
-    n_up       = sum(logFC > 0, na.rm = TRUE),
-    n_down     = sum(logFC < 0, na.rm = TRUE),
+    n_up   = sum(logFC > 0, na.rm = TRUE),
+    n_down = sum(logFC < 0, na.rm = TRUE),
     genes_up   = paste(SYMBOL[logFC > 0], collapse = ", "),
     genes_down = paste(SYMBOL[logFC < 0], collapse = ", "),
-    .groups    = "drop"
+    .groups = "drop"
   ) %>%
   dplyr::mutate(n_total = n_up + n_down) %>%
   dplyr::arrange(desc(n_total))
@@ -6629,80 +5089,26 @@ write.csv(family_summary,
           file.path(SEC9_DIR, "9.2_druggable_family_summary.csv"),
           row.names = FALSE)
 
-# Summary by drug modality (comprehensive)
-modality_summary <- de_druggable_sig %>%
-  dplyr::mutate(
-    is_SM      = grepl("Small molecule", Modality, ignore.case = TRUE),
-    is_mAb     = grepl("mAb|bispecific", Modality, ignore.case = TRUE),
-    is_ADC     = grepl("ADC", Modality, ignore.case = TRUE),
-    is_CART    = grepl("CAR-T", Modality, ignore.case = TRUE),
-    is_PROTAC  = grepl("PROTAC|glue", Modality, ignore.case = TRUE),
-    is_peptide = grepl("Peptide|radioligand", Modality, ignore.case = TRUE),
-    is_trap    = grepl("trap|ASO|recombinant", Modality, ignore.case = TRUE)
-  ) %>%
-  dplyr::summarise(
-    Small_molecule    = sum(is_SM),
-    Antibody_target   = sum(is_mAb),
-    ADC_target        = sum(is_ADC),
-    CAR_T_target      = sum(is_CART),
-    PROTAC_glue       = sum(is_PROTAC),
-    Peptide_radiolig  = sum(is_peptide),
-    Trap_ASO_biologic = sum(is_trap),
-    Surface_positive  = sum(Surface),
-    FDA_approved      = sum(Dev_Stage == "Approved", na.rm = TRUE)
-  )
-
-message("\nDruggable DE proteins by modality:")
-message("  Small-molecule targets:      ", modality_summary$Small_molecule)
-message("  Antibody (mAb) targets:      ", modality_summary$Antibody_target)
-message("  ADC targets:                 ", modality_summary$ADC_target)
-message("  CAR-T targets:               ", modality_summary$CAR_T_target)
-message("  PROTAC / mol. glue targets:  ", modality_summary$PROTAC_glue)
-message("  Peptide / radioligand:       ", modality_summary$Peptide_radiolig)
-message("  Trap / ASO / biologic:       ", modality_summary$Trap_ASO_biologic)
-message("  Surface-expressed:           ", modality_summary$Surface_positive)
-message("  With FDA-approved drug:      ", modality_summary$FDA_approved)
-
-# Summary by target family (bar chart)
-if (nrow(family_summary) > 0) {
-  print(
-    ggplot(family_summary %>% dplyr::filter(n_total > 0),
-           aes(x = reorder(Family, n_total), y = n_total, fill = Family)) +
-      geom_col(alpha = 0.8) +
-      coord_flip() +
-      scale_fill_brewer(palette = "Set3", guide = "none") +
-      theme_minimal() +
-      labs(title = "Differentially expressed druggable targets by family",
-           subtitle = paste0("n = ", nrow(de_druggable_sig), " DE proteins mapped to drug targets"),
-           x = "", y = "Number of DE targets")
-  )
-}
-
-# ---- 9.2.3  Volcano plot highlighting druggable targets by modality ----
-message("\n---- 9.2.3  Volcano plot (druggable targets by modality) ----")
-
+# Visualisation: volcano highlighting druggable targets
 results_plot <- results %>%
   dplyr::filter(!is.na(SYMBOL)) %>%
-  dplyr::left_join(drug_target_db, by = "SYMBOL") %>%
+  dplyr::left_join(druggable_lookup, by = "SYMBOL") %>%
   dplyr::mutate(
     is_druggable = !is.na(Family),
     is_sig       = adj.P.Val < DE_FDR & abs(logFC) > DE_LOGFC,
     point_cat    = dplyr::case_when(
-      is_druggable & is_sig & grepl("ADC", Modality)              ~ "ADC target (sig)",
-      is_druggable & is_sig & grepl("mAb|bispecific", Modality)   ~ "mAb / bispecific (sig)",
-      is_druggable & is_sig & grepl("PROTAC|glue", Modality)      ~ "PROTAC / mol. glue (sig)",
-      is_druggable & is_sig & grepl("Peptide|radioligand", Modality) ~ "Peptide / radioligand (sig)",
-      is_druggable & is_sig                                        ~ "Small molecule (sig)",
-      is_druggable                                                  ~ "Druggable (NS)",
-      is_sig                                                        ~ "Significant (not druggable)",
-      TRUE                                                          ~ "NS"
+      is_druggable & is_sig ~ "Druggable + Significant",
+      is_druggable          ~ "Druggable (NS)",
+      is_sig                ~ "Significant (not druggable)",
+      TRUE                  ~ "NS"
     )
   )
 
+# Label top druggable hits
 druggable_labels <- results_plot %>%
   dplyr::filter(is_druggable, is_sig) %>%
   dplyr::arrange(adj.P.Val) %>%
-  dplyr::slice_head(n = 40)
+  dplyr::slice_head(n = 30)
 
 print(
   ggplot(results_plot, aes(x = logFC, y = -log10(adj.P.Val))) +
@@ -6712,363 +5118,47 @@ print(
     geom_text_repel(
       data = druggable_labels,
       aes(label = SYMBOL),
-      size = 2.5, color = "black", max.overlaps = 40,
+      size = 2.8, color = "black", max.overlaps = 30,
       fontface = "bold", segment.alpha = 0.4
     ) +
     scale_color_manual(values = c(
-      "ADC target (sig)"              = "darkviolet",
-      "mAb / bispecific (sig)"        = "darkorange",
-      "PROTAC / mol. glue (sig)"      = "darkred",
-      "Peptide / radioligand (sig)"   = "darkgreen",
-      "Small molecule (sig)"          = "dodgerblue3",
-      "Druggable (NS)"               = "gold3",
-      "Significant (not druggable)"   = "grey50",
-      "NS"                            = "grey85"
+      "Druggable + Significant" = "darkorange",
+      "Druggable (NS)"          = "gold3",
+      "Significant (not druggable)" = "grey50",
+      "NS"                       = "grey85"
     )) +
-    geom_hline(yintercept = -log10(DE_FDR), linetype = "dashed", linewidth = 0.4) +
-    geom_vline(xintercept = c(-DE_LOGFC, DE_LOGFC), linetype = "dashed", linewidth = 0.4) +
+    geom_hline(yintercept = -log10(DE_FDR), linetype = "dashed", color = "black", linewidth = 0.4) +
+    geom_vline(xintercept = c(-DE_LOGFC, DE_LOGFC), linetype = "dashed", color = "black", linewidth = 0.4) +
     theme_minimal() +
-    labs(title = "Druggable proteome: tumour vs normal (all drug classes)",
-         subtitle = paste0(nrow(de_druggable_sig), " druggable targets DE — ",
-                           "Sources: DrugBank, TTD, Open Targets, ChEMBL, BindingDB"),
+    labs(title = "Druggable proteome: tumour vs normal",
+         subtitle = paste0(nrow(de_druggable_sig), " druggable targets differentially expressed"),
          x = "Log2 fold change", y = "-Log10 adjusted p-value", color = "") +
-    theme(legend.position = "top",
-          legend.text = element_text(size = 7))
+    theme(legend.position = "top")
 )
 
-# ---- 9.2.4  ADC & antibody target analysis ----
-message("\n---- 9.2.4  ADC & antibody target analysis ----")
-
-adc_candidates <- de_druggable %>%
-  dplyr::filter(Surface == TRUE, logFC > 0, adj.P.Val < 0.1) %>%
-  dplyr::arrange(adj.P.Val) %>%
-  dplyr::mutate(
-    ADC_eligible = grepl("ADC", Modality, ignore.case = TRUE),
-    mAb_eligible = grepl("mAb|bispecific", Modality, ignore.case = TRUE),
-    Actionability = dplyr::case_when(
-      Dev_Stage == "Approved" & (ADC_eligible | mAb_eligible) ~ "Tier 1: Approved drug exists",
-      Dev_Stage %in% c("Phase III", "Phase II") ~ "Tier 2: Clinical-stage target",
-      Dev_Stage %in% c("Phase I", "Phase I/II") ~ "Tier 3: Early-clinical target",
-      TRUE ~ "Tier 4: Preclinical / novel"
-    )
-  )
-
-write.csv(adc_candidates,
-          file.path(SEC9_DIR, "9.2_ADC_antibody_targets_tumour_upregulated.csv"),
-          row.names = FALSE)
-
-message("Surface-expressed, tumour-upregulated targets: ", nrow(adc_candidates))
-message("  ADC-eligible: ", sum(adc_candidates$ADC_eligible))
-message("  mAb-eligible: ", sum(adc_candidates$mAb_eligible))
-
-if (nrow(adc_candidates) > 0) {
-  print(
-    ggplot(adc_candidates %>% dplyr::slice_head(n = 25),
-           aes(x = logFC, y = reorder(SYMBOL, logFC), fill = Actionability)) +
-      geom_col(alpha = 0.8) +
-      scale_fill_manual(values = c(
-        "Tier 1: Approved drug exists"  = "darkgreen",
-        "Tier 2: Clinical-stage target" = "darkorange",
-        "Tier 3: Early-clinical target" = "steelblue",
-        "Tier 4: Preclinical / novel"   = "grey50"
-      )) +
-      theme_minimal() +
-      labs(title = "Surface targets upregulated in tumour (ADC / mAb candidates)",
-           subtitle = "Actionability tiered by clinical development stage",
-           x = "Log2 fold change (tumour vs normal)", y = "", fill = "") +
-      theme(legend.position = "right", axis.text.y = element_text(size = 8))
-  )
-}
-
-# ---- 9.2.5  Per-family target overview: bubble plot ----
-message("\n---- 9.2.5  Per-family target overview ----")
-
-if (nrow(de_druggable_sig) >= 5) {
-  bubble_df <- de_druggable_sig %>%
-    dplyr::mutate(
-      neg_log10p = -log10(adj.P.Val),
-      direction  = ifelse(logFC > 0, "Up in tumour", "Down in tumour")
-    )
-  
-  print(
-    ggplot(bubble_df,
-           aes(x = logFC, y = neg_log10p, color = Family, size = abs(logFC))) +
-      geom_point(alpha = 0.7) +
-      geom_text_repel(aes(label = SYMBOL), size = 2.3, max.overlaps = 30,
-                      show.legend = FALSE) +
-      scale_size_continuous(range = c(1, 6), guide = "none") +
-      theme_minimal() +
-      labs(title = "All druggable DE proteins by target family",
-           x = "Log2 fold change", y = "-Log10 adjusted p-value",
-           color = "Target family") +
-      theme(legend.position = "right",
-            legend.text = element_text(size = 7))
-  )
-}
-
-# ---- 9.2.6  Cluster-specific druggable targets (all families) ----
-message("\n---- 9.2.6  Cluster-specific druggable targets ----")
-
+# Map druggable targets onto clusters
 cluster_druggable <- list()
-
 for (cl in cluster_levels) {
   tt_cl <- cluster_marker_tables[[cl]]
   cl_drug <- tt_cl %>%
     dplyr::filter(!is.na(SYMBOL), SYMBOL != "") %>%
-    dplyr::inner_join(drug_target_db, by = "SYMBOL") %>%
-    dplyr::filter(adj.P.Val < 0.05, logFC > 0.5) %>%
+    dplyr::inner_join(druggable_lookup, by = "SYMBOL") %>%
+    dplyr::filter(adj.P.Val < 0.05, logFC > 0.5) %>%   # upregulated markers only
     dplyr::arrange(adj.P.Val) %>%
-    dplyr::mutate(
-      Cluster = cl,
-      Actionability = dplyr::case_when(
-        Dev_Stage == "Approved"                          ~ "Tier 1: Approved",
-        Dev_Stage %in% c("Phase III", "Phase II")        ~ "Tier 2: Clinical",
-        Dev_Stage %in% c("Phase I", "Phase I/II")        ~ "Tier 3: Early clinical",
-        TRUE                                              ~ "Tier 4: Preclinical"
-      )
-    )
+    dplyr::mutate(Cluster = cl)
   cluster_druggable[[cl]] <- cl_drug
 }
 
 all_cluster_druggable <- dplyr::bind_rows(cluster_druggable)
-
 write.csv(all_cluster_druggable,
           file.path(SEC9_DIR, "9.2_druggable_targets_per_cluster.csv"),
           row.names = FALSE)
 
-message("\nCluster-specific druggable upregulated markers (all families):")
+message("Cluster-specific druggable upregulated markers:")
 for (cl in cluster_levels) {
-  n_all  <- sum(all_cluster_druggable$Cluster == cl)
-  n_t1   <- sum(all_cluster_druggable$Cluster == cl &
-                  all_cluster_druggable$Actionability == "Tier 1: Approved")
-  n_surf <- sum(all_cluster_druggable$Cluster == cl &
-                  all_cluster_druggable$Surface == TRUE)
-  fams   <- paste(sort(unique(all_cluster_druggable$Family[
-    all_cluster_druggable$Cluster == cl])), collapse = ", ")
-  message("  ", cl, ": ", n_all, " targets (", n_t1, " Tier1, ",
-          n_surf, " surface) — families: ", fams)
+  n <- sum(all_cluster_druggable$Cluster == cl)
+  message("  ", cl, ": ", n, " druggable targets")
 }
-
-# ---- 9.2.7  Cluster actionability heatmap (family × cluster) ----
-message("\n---- 9.2.7  Cluster actionability heatmaps ----")
-
-if (nrow(all_cluster_druggable) > 0) {
-  # Family × Cluster
-  clust_fam_counts <- all_cluster_druggable %>%
-    dplyr::count(Cluster, Family) %>%
-    tidyr::pivot_wider(names_from = Cluster, values_from = n, values_fill = 0) %>%
-    tibble::column_to_rownames("Family")
-  
-  if (nrow(clust_fam_counts) >= 2 && ncol(clust_fam_counts) >= 2) {
-    pheatmap(
-      as.matrix(clust_fam_counts),
-      scale             = "none",
-      cluster_rows      = TRUE,
-      cluster_cols      = FALSE,
-      clustering_method = "ward.D2",
-      color             = colorRampPalette(c("white", "steelblue", "navy"))(50),
-      display_numbers   = TRUE,
-      number_format     = "%d",
-      main              = "Druggable target families per cluster (all drug classes)",
-      fontsize_row      = 8,
-      fontsize_col      = 10,
-      fontsize_number   = 8,
-      angle_col         = 45
-    )
-  }
-  
-  # Modality × Cluster
-  clust_mod_counts <- all_cluster_druggable %>%
-    dplyr::mutate(
-      Mod_class = dplyr::case_when(
-        grepl("ADC", Modality)                     ~ "ADC",
-        grepl("mAb|bispecific", Modality)           ~ "mAb / bispecific",
-        grepl("CAR-T", Modality)                    ~ "CAR-T",
-        grepl("PROTAC|glue", Modality)              ~ "PROTAC / mol. glue",
-        grepl("Peptide|radioligand", Modality)      ~ "Peptide / radioligand",
-        grepl("trap|ASO|recombinant", Modality)     ~ "Biologic (trap/ASO)",
-        grepl("Small molecule", Modality)           ~ "Small molecule",
-        TRUE                                         ~ "Other"
-      )
-    ) %>%
-    dplyr::count(Cluster, Mod_class) %>%
-    tidyr::pivot_wider(names_from = Cluster, values_from = n, values_fill = 0) %>%
-    tibble::column_to_rownames("Mod_class")
-  
-  if (nrow(clust_mod_counts) >= 2 && ncol(clust_mod_counts) >= 2) {
-    pheatmap(
-      as.matrix(clust_mod_counts),
-      scale             = "none",
-      cluster_rows      = FALSE,
-      cluster_cols      = FALSE,
-      color             = colorRampPalette(c("white", "darkorange", "firebrick"))(50),
-      display_numbers   = TRUE,
-      number_format     = "%d",
-      main              = "Drug modality per cluster (all target classes)",
-      fontsize_row      = 8,
-      fontsize_col      = 10,
-      fontsize_number   = 8,
-      angle_col         = 45
-    )
-  }
-  
-  # Dev stage × Cluster
-  clust_dev_counts <- all_cluster_druggable %>%
-    dplyr::count(Cluster, Actionability) %>%
-    tidyr::pivot_wider(names_from = Cluster, values_from = n, values_fill = 0) %>%
-    tibble::column_to_rownames("Actionability")
-  
-  if (nrow(clust_dev_counts) >= 2 && ncol(clust_dev_counts) >= 2) {
-    pheatmap(
-      as.matrix(clust_dev_counts),
-      scale             = "none",
-      cluster_rows      = FALSE,
-      cluster_cols      = FALSE,
-      color             = colorRampPalette(c("white", "darkgreen", "black"))(50),
-      display_numbers   = TRUE,
-      number_format     = "%d",
-      main              = "Clinical actionability tier per cluster",
-      fontsize_row      = 8,
-      fontsize_col      = 10,
-      fontsize_number   = 8,
-      angle_col         = 45
-    )
-  }
-}
-
-# ---- 9.2.8  Per-cluster dot plot of top actionable targets ----
-message("\n---- 9.2.8  Per-cluster top actionable targets ----")
-
-if (nrow(all_cluster_druggable) > 0) {
-  top_per_cl <- all_cluster_druggable %>%
-    dplyr::group_by(Cluster) %>%
-    dplyr::slice_head(n = 12) %>%
-    dplyr::ungroup()
-  
-  if (nrow(top_per_cl) > 0) {
-    print(
-      ggplot(top_per_cl,
-             aes(x = logFC, y = reorder(SYMBOL, logFC),
-                 color = Actionability, shape = Surface)) +
-        geom_point(size = 3, alpha = 0.8) +
-        scale_color_manual(values = c(
-          "Tier 1: Approved"       = "darkgreen",
-          "Tier 2: Clinical"       = "darkorange",
-          "Tier 3: Early clinical" = "steelblue",
-          "Tier 4: Preclinical"    = "grey50"
-        )) +
-        scale_shape_manual(values = c("TRUE" = 17, "FALSE" = 16),
-                           labels = c("TRUE" = "Surface", "FALSE" = "Intracellular")) +
-        facet_wrap(~ Cluster, scales = "free_y") +
-        theme_minimal() +
-        labs(title = "Top druggable targets per cluster (all drug classes)",
-             subtitle = "Multi-database: DrugBank, TTD, Open Targets, ChEMBL, BindingDB",
-             x = "Log2FC (cluster vs rest)", y = "",
-             color = "Actionability", shape = "Localisation") +
-        theme(legend.position = "right",
-              strip.text = element_text(face = "bold"),
-              axis.text.y = element_text(size = 7))
-    )
-  }
-}
-
-# ---- 9.2.9  Cluster-specific surface target summary ----
-message("\n---- 9.2.9  Cluster surface target summary ----")
-
-if (nrow(all_cluster_druggable) > 0) {
-  cluster_surface <- all_cluster_druggable %>%
-    dplyr::filter(Surface == TRUE) %>%
-    dplyr::mutate(
-      ADC_eligible = grepl("ADC", Modality, ignore.case = TRUE),
-      mAb_eligible = grepl("mAb|bispecific", Modality, ignore.case = TRUE)
-    )
-  
-  if (nrow(cluster_surface) > 0) {
-    write.csv(cluster_surface,
-              file.path(SEC9_DIR, "9.2_cluster_surface_targets_ADC_mAb.csv"),
-              row.names = FALSE)
-    
-    message("\nCluster-specific surface targets (ADC / mAb candidates):")
-    for (cl in cluster_levels) {
-      sub <- cluster_surface %>% dplyr::filter(Cluster == cl)
-      if (nrow(sub) > 0) {
-        message("  ", cl, ": ", paste(sub$SYMBOL, collapse = ", "))
-      }
-    }
-    
-    surface_count <- cluster_surface %>%
-      dplyr::count(Cluster, ADC_eligible) %>%
-      dplyr::mutate(Target_type = ifelse(ADC_eligible, "ADC-eligible", "mAb / other surface"))
-    
-    print(
-      ggplot(surface_count, aes(x = Cluster, y = n, fill = Target_type)) +
-        geom_col(position = "stack", alpha = 0.8) +
-        scale_fill_manual(values = c("ADC-eligible" = "darkviolet",
-                                     "mAb / other surface" = "darkorange")) +
-        theme_minimal() +
-        labs(title = "Surface drug targets per cluster (all families)",
-             subtitle = "Upregulated, padj < 0.05, annotated in DrugBank/TTD/OT/ChEMBL/BindingDB",
-             x = "", y = "Number of surface targets", fill = "") +
-        theme(legend.position = "top")
-    )
-  }
-}
-
-# ---- 9.2.10  Comprehensive actionability summary table ----
-message("\n---- 9.2.10  Comprehensive actionability summary ----")
-
-cluster_action_summary <- tibble::tibble(Cluster = cluster_levels)
-
-for (i in seq_along(cluster_levels)) {
-  cl <- cluster_levels[i]
-  sub <- all_cluster_druggable %>% dplyr::filter(Cluster == cl)
-  cluster_action_summary$n_druggable[i]        <- nrow(sub)
-  cluster_action_summary$n_Tier1_approved[i]   <- sum(sub$Actionability == "Tier 1: Approved")
-  cluster_action_summary$n_Tier2_clinical[i]   <- sum(sub$Actionability == "Tier 2: Clinical")
-  cluster_action_summary$n_surface[i]          <- sum(sub$Surface)
-  cluster_action_summary$n_ADC[i]              <- sum(grepl("ADC", sub$Modality))
-  cluster_action_summary$n_mAb[i]              <- sum(grepl("mAb|bispecific", sub$Modality))
-  cluster_action_summary$n_small_mol[i]        <- sum(grepl("Small molecule", sub$Modality))
-  cluster_action_summary$n_PROTAC[i]           <- sum(grepl("PROTAC|glue", sub$Modality))
-  cluster_action_summary$n_RTK[i]              <- sum(sub$Family == "RTK")
-  cluster_action_summary$n_non_rec_kinase[i]   <- sum(sub$Family == "Non_Receptor_Kinase")
-  cluster_action_summary$n_GPCR[i]             <- sum(sub$Family == "GPCR")
-  cluster_action_summary$n_ion_channel[i]      <- sum(sub$Family == "Ion_Channel")
-  cluster_action_summary$n_nuc_receptor[i]     <- sum(sub$Family == "Nuclear_Receptor")
-  cluster_action_summary$n_protease[i]         <- sum(sub$Family == "Protease")
-  cluster_action_summary$n_phosphatase[i]      <- sum(sub$Family == "Phosphatase")
-  cluster_action_summary$n_PDE[i]              <- sum(sub$Family == "PDE")
-  cluster_action_summary$n_metabolic_enz[i]    <- sum(sub$Family == "Metabolic_Enzyme")
-  cluster_action_summary$n_epigenetic[i]       <- sum(sub$Family == "Epigenetic")
-  cluster_action_summary$n_chaperone[i]        <- sum(sub$Family == "Chaperone")
-  cluster_action_summary$n_cytoskeletal[i]     <- sum(sub$Family == "Cytoskeletal")
-  cluster_action_summary$n_DNA_RNA[i]          <- sum(sub$Family == "DNA_RNA_Proc")
-  cluster_action_summary$n_checkpoint[i]       <- sum(sub$Family == "Immune_Checkpoint")
-  cluster_action_summary$n_surface_target[i]   <- sum(sub$Family == "Surface_Target")
-  cluster_action_summary$n_growth_factor[i]    <- sum(sub$Family == "Growth_Factor")
-  cluster_action_summary$n_proteasome_apop[i]  <- sum(sub$Family == "Proteasome_Apoptosis")
-  cluster_action_summary$n_transporter[i]      <- sum(sub$Family == "Transporter")
-  cluster_action_summary$n_signalling[i]       <- sum(sub$Family == "Signalling_Hub")
-  cluster_action_summary$n_ACT_relevant[i]     <- sum(sub$Family == "ACT_Relevant")
-  cluster_action_summary$top_targets[i]        <- paste(
-    head(sub$SYMBOL, 8), collapse = ", "
-  )
-}
-
-write.csv(cluster_action_summary,
-          file.path(SEC9_DIR, "9.2_cluster_actionability_summary.csv"),
-          row.names = FALSE)
-
-message("\n---- 9.2 Druggable proteome analysis complete ----")
-message("Key outputs in: ", SEC9_DIR)
-message("  9.2_drug_target_database_full.csv            — complete multi-DB annotation (~300 targets, all classes)")
-message("  9.2_druggable_proteome_all_detected.csv      — all detected druggable proteins")
-message("  9.2_druggable_proteome_significant_DE.csv    — DE targets (tumor vs normal)")
-message("  9.2_druggable_family_summary.csv             — summary by target family")
-message("  9.2_ADC_antibody_targets_tumour_upregulated.csv — surface/ADC candidates")
-message("  9.2_druggable_targets_per_cluster.csv        — cluster-specific targets (all classes)")
-message("  9.2_cluster_surface_targets_ADC_mAb.csv      — cluster ADC/mAb targets")
-message("  9.2_cluster_actionability_summary.csv        — full actionability overview")
 
 
 # ==========================================================
@@ -7273,91 +5363,81 @@ if (nrow(kinase_scores) >= 3) {
 
 
 # ==========================================================
-# ---- 9.4  Fetal vs mature adrenal cortex signature ----
+# ---- 9.4  Fetal vs adult adrenal cortex signature ----
 # ==========================================================
 #
 # Paediatric ACTs frequently resemble the fetal adrenal cortex
 # (high IGF2, DHEA-S production, fetal zone markers).  We score
-# each tumour for "fetal-ness" and "mature-ness" using curated
-# marker panels restricted to MS-detectable proteins.
-#
-# Marker panels compiled from:
-#   Auchus & Rainey 2004; Drelon et al. 2016; Hui et al. 2009;
-#   Lalli & Figueiredo 2005; Mesiano & Jaffe 1997;
-#   Metherell et al. 2005; Poli et al. 2019, 2024;
-#   Rainey & Nakamura 2008; Rege et al. 2014;
-#   Schuetz et al. 1994; Wilkins et al. 2023.
+# each tumour for "fetal-ness" using curated marker genes from
+# the literature (Poli et al. 2019, Drelon et al. 2012,
+# Lalli & Figueiredo 2015, Pihlajoki et al. 2015).
 
-message("\n---- 9.4 Fetal vs mature adrenal cortex signature ----")
+message("\n---- 9.4 Fetal vs adult adrenal cortex signature ----")
 
-# ---- Fetal adrenal panel (7 proteins) ----
-# The fetal zone expresses CYP17A1 but lacks HSD3B2, channelling
-# steroids towards DHEA instead of cortisol.
-# Non-coding RNAs (H19, MEG3) and proteins with uncertain MS
-# detectability (PEG3, NNAT, MEST) were excluded.
+# Fetal adrenal cortex markers (fetal zone = primarily DHEA-S production)
+# The fetal zone expresses CYP17A1 (17α-hydroxylase/17,20-lyase) but
+# lacks HSD3B2, channelling steroids towards DHEA instead of cortisol.
 FETAL_markers <- c(
-  "IGF2",         # imprinted growth factor, fetal zone (Wilkins et al. 2023)
-  "DLK1",         # delta-like 1, fetal progenitor marker (Poli et al. 2019, 2024)
-  "FRZB",         # secreted frizzled-related protein 3, fetal zone (Drelon et al. 2016)
-  "CYP3A7",       # fetal-specific CYP3A isoform (Schuetz et al. 1994)
-  "CYP17A1",      # 17alpha-hydroxylase/lyase, fetal zone & ZR
-  "CYB5A",        # cytochrome b5a, CYP17A1 lyase activator, fetal zone & ZR
-  "SULT2A1"       # DHEA sulfotransferase, fetal zone & ZR
+  "IGF2",         # imprinted growth factor, consistently overexpressed in fetal zone & pediatric ACT
+  "H19",          # imprinted lncRNA from same locus (anti-correlated with IGF2)
+  "DLK1",         # delta-like 1, fetal zone marker (Poli et al.)
+  "CITED2",       # fetal adrenal expressed (Drelon et al.)
+  "NOV",          # nephroblastoma overexpressed / CCN3, fetal zone
+  "FRZB",         # secreted frizzled-related protein 3, fetal zone (Wnt modulator)
+  "SFRP1",        # secreted frizzled-related protein 1
+  "CYP17A1",      # 17α-hydroxylase, high in fetal zone (DHEA pathway)
+  "CYB5A",        # cytochrome b5a, allosteric activator of CYP17A1 lyase activity
+  "SULT2A1",      # DHEA sulfotransferase, fetal zone / ZR marker
+  "PEG3",         # paternally expressed gene 3
+  "NNAT",         # neuronatin, imprinted gene expressed in fetal tissues
+  "MEG3",         # maternally expressed gene 3 (imprinted lncRNA)
+  "MEST"          # mesoderm-specific transcript, imprinted
 )
 
-# ---- Mature adrenal cortex panel (8 proteins) ----
-# Mature cortex has three functional zones with distinct steroidogenic enzymes.
-MATURE_markers <- c(
-  "STAR",         # StAR, cholesterol import (Mesiano & Jaffe 1997)
-  "CYP11A1",      # cholesterol side-chain cleavage, pan-cortical
-  "HSD3B2",       # 3beta-HSD2, adrenal-specific (ZG + ZF, absent in fetal zone)
-  "CYP21A2",      # 21-hydroxylase (Rege et al. 2014)
-  "CYP11B1",      # 11beta-hydroxylase, cortisol synthesis, ZF (Hui et al. 2009)
-  "CYP11B2",      # aldosterone synthase, ZG-specific
-  "MC2R",         # ACTH receptor (Metherell et al. 2005)
-  "MRAP"          # MC2R accessory protein
+# Adult (definitive) adrenal cortex markers — mature zonation
+# Adult cortex has three functional zones with distinct steroidogenic enzymes.
+ADULT_markers <- c(
+  "HSD3B2",       # 3β-HSD2, adult cortex (ZG + ZF, absent in fetal zone)
+  "CYP11B1",      # 11β-hydroxylase (cortisol synthesis, ZF marker)
+  "CYP11B2",      # aldosterone synthase (ZG-specific)
+  "CYP21A2",      # 21-hydroxylase (all cortical zones)
+  "MC2R",         # ACTH receptor, functional in definitive cortex
+  "MRAP",         # MC2R accessory protein
+  "NR4A1",        # NGFI-B / Nur77, adult cortex TF
+  "NR4A2",        # Nurr1, adult cortex TF
+  "AKR1B1",       # aldo-keto reductase, adult cortex
+  "STAR",         # StAR, mature steroidogenic cells
+  "FDX1",         # ferredoxin 1, mitochondrial steroidogenesis
+  "CYP11A1"       # cholesterol side-chain cleavage, pan-cortical
 )
 
 # Score each sample using the z-score matrix (all analysis samples)
-fetal_score  <- score_markers(FETAL_markers,  z_score_normalized_data, protein_annot_filt, min_k = 2)
-mature_score <- score_markers(MATURE_markers, z_score_normalized_data, protein_annot_filt, min_k = 2)
+fetal_score <- score_markers(FETAL_markers, z_score_normalized_data, protein_annot_filt, min_k = 2)
+adult_score <- score_markers(ADULT_markers, z_score_normalized_data, protein_annot_filt, min_k = 2)
 
-has_fetal  <- !all(is.na(fetal_score))
-has_mature <- !all(is.na(mature_score))
-
-# Detected markers summary (report early so user sees it even if plots fail)
-sel_fetal  <- pick_best_row_per_symbol(FETAL_markers,  z_score_normalized_data, protein_annot_filt)
-sel_mature <- pick_best_row_per_symbol(MATURE_markers, z_score_normalized_data, protein_annot_filt)
-message("Fetal markers detected:  ", length(sel_fetal),  " / ", length(FETAL_markers),
-        " -> ", paste(names(sel_fetal), collapse = ", "))
-message("Mature markers detected: ", length(sel_mature), " / ", length(MATURE_markers),
-        " -> ", paste(names(sel_mature), collapse = ", "))
-
-# ---- Build master data frame ----
-fa_df <- data.frame(Sample = colnames(z_score_normalized_data), stringsAsFactors = FALSE)
-fa_df$Group       <- pheno_a$Group[match(fa_df$Sample, pheno_a$.sample_id)]
-fa_df$Cluster_CCP <- pheno_t$Cluster_CCP[match(fa_df$Sample, pheno_t$.sample_id)]
-fa_df$Dx3         <- pheno_t$Dx3[match(fa_df$Sample, pheno_t$.sample_id)]
-if (has_fetal)  fa_df$Fetal_score  <- as.numeric(fetal_score[fa_df$Sample])
-if (has_mature) fa_df$Mature_score <- as.numeric(mature_score[fa_df$Sample])
-if (has_fetal && has_mature) fa_df$FM_ratio <- fa_df$Fetal_score - fa_df$Mature_score
-
-fa_tumor <- fa_df %>% dplyr::filter(Group == "tumor")
-fa_cl    <- fa_tumor %>% dplyr::filter(!is.na(Cluster_CCP))
-
-write.csv(fa_df, file.path("9.4_fetal_vs_mature_scores.csv"), row.names = FALSE)
-
-
-# ==========================================================
-# FETAL SCORE
-# ==========================================================
-if (has_fetal) {
+# Build a fetal-vs-adult ratio (positive = fetal-like)
+if (!all(is.na(fetal_score)) && !all(is.na(adult_score))) {
   
-  # ---- Plot 1: Fetal score — Tumor vs Normal ----
-  wt_fetal <- wilcox.test(fa_df$Fetal_score[fa_df$Group == "tumor"],
-                          fa_df$Fetal_score[fa_df$Group == "normal"])
-  message("Fetal score: tumour vs normal (Wilcoxon p = ", signif(wt_fetal$p.value, 4), ")")
+  fa_df <- tibble(
+    Sample      = colnames(z_score_normalized_data),
+    Fetal_score = fetal_score,
+    Adult_score = adult_score,
+    FA_ratio    = fetal_score - adult_score   # positive = more fetal
+  ) %>%
+    dplyr::left_join(pheno_a, by = c("Sample" = ".sample_id"))
   
+  # Add cluster labels for tumor samples
+  fa_df <- fa_df %>%
+    dplyr::left_join(
+      pheno_t %>% dplyr::select(.sample_id, Cluster_CCP, Dx3),
+      by = c("Sample" = ".sample_id")
+    )
+  
+  write.csv(fa_df,
+            file.path(SEC9_DIR, "9.4_fetal_vs_adult_scores.csv"),
+            row.names = FALSE)
+  
+  # Plot 1: Fetal score by group (normal vs tumor)
   print(
     ggplot(fa_df, aes(x = Group, y = Fetal_score, fill = Group)) +
       geom_violin(alpha = 0.4) +
@@ -7365,145 +5445,65 @@ if (has_fetal) {
       scale_fill_manual(values = GROUP_COLORS_TN) +
       theme_minimal() +
       labs(title = "Fetal adrenal signature score",
-           subtitle = paste0("Wilcoxon p = ", signif(wt_fetal$p.value, 3),
-                             "  |  Markers: ", paste(names(sel_fetal), collapse = ", ")),
-           x = "", y = "Fetal zone score") +
+           subtitle = "Higher = more fetal-like expression programme",
+           x = "", y = "Mean z-score (fetal markers)") +
       theme(legend.position = "none")
   )
   
-  # ---- Plot 2: Fetal score — by proteome cluster ----
-  if (nrow(fa_cl) > 0) {
-    kw_fetal <- kruskal.test(Fetal_score ~ Cluster_CCP, data = fa_cl)
-    message("Fetal score x cluster (KW): p = ", signif(kw_fetal$p.value, 4))
-    
-    print(
-      ggplot(fa_cl, aes(x = Cluster_CCP, y = Fetal_score, fill = Cluster_CCP)) +
-        geom_violin(alpha = 0.4) +
-        geom_jitter(width = 0.15, size = 2, alpha = 0.7) +
-        scale_fill_manual(values = cluster_pal) +
-        theme_minimal() +
-        labs(title = "Fetal adrenal signature by proteome cluster",
-             subtitle = paste0("Kruskal-Wallis p = ", signif(kw_fetal$p.value, 3)),
-             x = "", y = "Fetal zone score") +
-        theme(legend.position = "none")
-    )
-  }
-  
-} else {
-  message("Fetal score: <2 markers detected -- fetal plots skipped.")
-}
-
-
-# ==========================================================
-# MATURE SCORE
-# ==========================================================
-if (has_mature) {
-  
-  # ---- Plot 3: Mature score — Tumor vs Normal ----
-  wt_mature <- wilcox.test(fa_df$Mature_score[fa_df$Group == "tumor"],
-                           fa_df$Mature_score[fa_df$Group == "normal"])
-  message("Mature score: tumour vs normal (Wilcoxon p = ", signif(wt_mature$p.value, 4), ")")
-  
-  print(
-    ggplot(fa_df, aes(x = Group, y = Mature_score, fill = Group)) +
-      geom_violin(alpha = 0.4) +
-      geom_jitter(width = 0.15, size = 2, alpha = 0.7) +
-      scale_fill_manual(values = GROUP_COLORS_TN) +
-      theme_minimal() +
-      labs(title = "Mature adrenal cortex signature score",
-           subtitle = paste0("Wilcoxon p = ", signif(wt_mature$p.value, 3),
-                             "  |  Markers: ", paste(names(sel_mature), collapse = ", ")),
-           x = "", y = "Mean z-score (mature markers)") +
-      theme(legend.position = "none")
-  )
-  
-  # ---- Plot 4: Mature score — by proteome cluster ----
-  if (nrow(fa_cl) > 0) {
-    kw_mature <- kruskal.test(Mature_score ~ Cluster_CCP, data = fa_cl)
-    message("Mature score x cluster (KW): p = ", signif(kw_mature$p.value, 4))
-    
-    print(
-      ggplot(fa_cl, aes(x = Cluster_CCP, y = Mature_score, fill = Cluster_CCP)) +
-        geom_violin(alpha = 0.4) +
-        geom_jitter(width = 0.15, size = 2, alpha = 0.7) +
-        scale_fill_manual(values = cluster_pal) +
-        theme_minimal() +
-        labs(title = "Mature adrenal cortex signature by proteome cluster",
-             subtitle = paste0("Kruskal-Wallis p = ", signif(kw_mature$p.value, 3)),
-             x = "", y = "Mature cortex score") +
-        theme(legend.position = "none")
-    )
-  }
-  
-} else {
-  message("Mature score: <2 markers detected -- mature plots skipped.")
-  message("  (Expected: CYP11B2, MC2R, MRAP are low-abundance membrane proteins)")
-}
-
-
-# ==========================================================
-# FETAL-TO-MATURE RATIO + SCATTER (requires both scores)
-# ==========================================================
-if (has_fetal && has_mature) {
-  
-  # ---- Plot 5: FM ratio — Tumor vs Normal ----
-  wt_ratio <- wilcox.test(fa_df$FM_ratio[fa_df$Group == "tumor"],
-                          fa_df$FM_ratio[fa_df$Group == "normal"])
-  message("FM ratio: tumour vs normal (Wilcoxon p = ", signif(wt_ratio$p.value, 4), ")")
-  
-  print(
-    ggplot(fa_df, aes(x = Group, y = FM_ratio, fill = Group)) +
-      geom_violin(alpha = 0.4) +
-      geom_jitter(width = 0.15, size = 2, alpha = 0.7) +
-      geom_hline(yintercept = 0, linetype = "dashed", color = "grey40") +
-      scale_fill_manual(values = GROUP_COLORS_TN) +
-      theme_minimal() +
-      labs(title = "Fetal-to-mature ratio",
-           subtitle = paste0("Positive = fetal-like  |  Wilcoxon p = ", signif(wt_ratio$p.value, 3)),
-           x = "", y = "Fetal score - Mature score") +
-      theme(legend.position = "none")
-  )
-  
-  # ---- Plot 6: FM ratio — by proteome cluster ----
-  if (nrow(fa_cl) > 0) {
-    kw_ratio <- kruskal.test(FM_ratio ~ Cluster_CCP, data = fa_cl)
-    message("FM ratio x cluster (KW): p = ", signif(kw_ratio$p.value, 4))
-    
-    print(
-      ggplot(fa_cl, aes(x = Cluster_CCP, y = FM_ratio, fill = Cluster_CCP)) +
-        geom_violin(alpha = 0.4) +
-        geom_jitter(width = 0.15, size = 2, alpha = 0.7) +
-        geom_hline(yintercept = 0, linetype = "dashed", color = "grey40") +
-        scale_fill_manual(values = cluster_pal) +
-        theme_minimal() +
-        labs(title = "Fetal-to-mature ratio by proteome cluster",
-             subtitle = paste0("Kruskal-Wallis p = ", signif(kw_ratio$p.value, 3)),
-             x = "", y = "Fetal - Mature score") +
-        theme(legend.position = "none")
-    )
-  }
-  
-  # ---- Plot 7: Scatter — fetal vs mature (tumor only) ----
+  # Plot 2: Fetal vs adult score scatter (tumor only)
+  fa_tumor <- fa_df %>% dplyr::filter(Group == "tumor")
   if (nrow(fa_tumor) > 3) {
     print(
-      ggplot(fa_tumor, aes(x = Mature_score, y = Fetal_score)) +
+      ggplot(fa_tumor, aes(x = Adult_score, y = Fetal_score)) +
         geom_point(aes(color = Dx3), size = 3, alpha = 0.8) +
         geom_smooth(method = "lm", se = TRUE, color = "grey40", linetype = "dashed") +
-        geom_abline(slope = 1, intercept = 0, linetype = "dotted", color = "grey60") +
-        scale_color_manual(values = c(ACC = "deepskyblue", ACA = "orange",
-                                      ACX = "darkgreen"), na.value = "grey60") +
+        scale_color_manual(values = c(ACC = "purple", ACA = "orange", ACX = "darkgreen"),
+                           na.value = "grey60") +
         theme_minimal() +
-        labs(title = "Fetal vs mature adrenal signature (tumour only)",
-             subtitle = "Points above diagonal = fetal-dominant",
-             x = "Mature cortex score", y = "Fetal zone score",
-             color = "Diagnosis") +
+        labs(title = "Fetal vs adult adrenal signature (tumour only)",
+             x = "Adult cortex score", y = "Fetal zone score", color = "Diagnosis") +
         theme(legend.position = "right")
     )
   }
   
+  # Plot 3: Fetal score by proteome cluster
+  if (!all(is.na(fa_tumor$Cluster_CCP))) {
+    print(
+      ggplot(fa_tumor %>% dplyr::filter(!is.na(Cluster_CCP)),
+             aes(x = Cluster_CCP, y = Fetal_score, fill = Cluster_CCP)) +
+        geom_violin(alpha = 0.4) +
+        geom_jitter(width = 0.15, size = 2, alpha = 0.7) +
+        scale_fill_manual(values = cluster_pal) +
+        theme_minimal() +
+        labs(title = "Fetal signature by proteome cluster",
+             x = "", y = "Fetal zone score") +
+        theme(legend.position = "none")
+    )
+    
+    # KW test
+    kw_fetal <- kruskal.test(Fetal_score ~ Cluster_CCP,
+                             data = fa_tumor %>% dplyr::filter(!is.na(Cluster_CCP)))
+    message("Fetal score × cluster (KW): p = ", signif(kw_fetal$p.value, 4))
+  }
+  
+  # Wilcoxon: tumor vs normal
+  wt_fetal <- wilcox.test(
+    fa_df$Fetal_score[fa_df$Group == "tumor"],
+    fa_df$Fetal_score[fa_df$Group == "normal"]
+  )
+  message("Fetal score: tumour vs normal (Wilcoxon p = ", signif(wt_fetal$p.value, 4), ")")
+  
 } else {
-  message("FM ratio: requires both fetal and mature scores -- combined plots skipped.")
+  message("Too few fetal/adult markers detected — skipping fetal signature analysis.")
 }
+
+# Detected markers summary
+sel_fetal <- pick_best_row_per_symbol(FETAL_markers, z_score_normalized_data, protein_annot_filt)
+sel_adult <- pick_best_row_per_symbol(ADULT_markers, z_score_normalized_data, protein_annot_filt)
+message("Fetal markers detected: ", length(sel_fetal), " / ", length(FETAL_markers),
+        " -> ", paste(names(sel_fetal), collapse = ", "))
+message("Adult markers detected: ", length(sel_adult), " / ", length(ADULT_markers),
+        " -> ", paste(names(sel_adult), collapse = ", "))
 
 
 # ==========================================================
@@ -7622,7 +5622,7 @@ if (length(igf_sel) >= 5) {
         geom_jitter(width = 0.1, size = 2, alpha = 0.6) +
         scale_color_manual(values = GROUP_COLORS_TN) +
         theme_minimal() +
-        labs(title = gene, x = "", y = "abundance (log2)") +
+        labs(title = gene, x = "", y = "Expression (log2)") +
         theme(legend.position = "none",
               plot.title = element_text(hjust = 0.5, size = 12, face = "bold"))
     )
@@ -8554,1465 +6554,3 @@ message("  9.7  TP53 pathway: protein level, target score, GOF score")
 message("  9.8  Immune cell-type infiltration estimates")
 message("  9.9  Metabolic pathway activity (global + cluster)")
 message("  9.10 LASSO Cox prognostic risk score + KM curves")
-
-
-
-
-############################################################
-##                                                        ##
-##  SECTION 10 — STEROID METABOLIZING ENZYME PROFILING    ##
-##                                                        ##
-############################################################
-#
-# Comprehensive analysis of steroidogenic enzyme expression,
-# co-regulation, and clinical relevance in pediatric ACT.
-#
-# ANALYSIS FLOW:
-#   10.0   Gene panel definition + helper functions
-#   10.1   Detection table
-#   10.2   TUMOR vs NORMAL: expression, volcano, ranked DE
-#   10.3   Steroid-only PCA (with loadings)
-#   10.4   Functional pathway modules
-#   10.5   Protein ratios (pseudo-enzyme activity)
-#   10.6   CLUSTER-CENTRIC analyses (primary subgroup axis)
-#   10.7   Pairwise post-hoc cluster comparisons (Dunn)
-#   10.8   Steroid-only consensus clustering
-#   10.9   LASSO discriminator
-#   10.10  UMAP
-#   10.11  Interaction network
-#   10.12  Rewiring analysis (differential co-expression)
-#   10.13  Broader pathway enrichment (steroid-active vs -poor)
-#   10.14  Clinical & outcome correlations
-#   10.15  Adrenal differentiation state scoring
-#   10.16  Outlier analysis
-#   10.17  Proteome-metabolome concordance framework
-#
-# Design: After tumor-vs-normal (10.2), ALL subgroup analyses use
-# PROTEOME CLUSTERS as PRIMARY axis. Diagnosis = secondary annotation.
-
-message("\n",strrep("#",60),"\n",
-        "##  SECTION 10 -- STEROID METABOLIZING ENZYME PROFILING  ##\n",
-        strrep("#",60),"\n")
-
-SEC10_DIR <- file.path(OUTDIR, "Section10_steroid_enzymes")
-dir.create(SEC10_DIR, showWarnings = FALSE, recursive = TRUE)
-
-if (!requireNamespace("gridExtra", quietly = TRUE)) install.packages("gridExtra")
-if (!requireNamespace("dunn.test", quietly = TRUE)) install.packages("dunn.test")
-suppressPackageStartupMessages({library(gridExtra); library(dunn.test)})
-
-
-# ==========================================================
-# ---- 10.0  Gene panel + helpers ----
-# ==========================================================
-#
-# COMPREHENSIVE STEROIDOGENESIS PANEL
-# Covers the entire pathway from cholesterol supply through
-# terminal steroid metabolism, transport, and regulation.
-#
-# Organised into 14 functional categories:
-#
-#   1. Cholesterol supply      — de novo synthesis + uptake + intracellular trafficking
-#   2. Cholesterol import      — mitochondrial entry (STAR, TSPO, VDAC1)
-#   3. CYP hydroxylases        — core steroidogenic CYPs (11A1, 11B1/B2, 17A1, 21A2, 19A1)
-#   4. HSDs                     — 3beta-HSD, 11beta-HSD, 17beta-HSD isoforms
-#   5. AKR/carbonyl reductases — AKR1C1-4, AKR1D1, CBR1
-#   6. 5-alpha/beta reductases — SRD5A1/2/3, AKR1D1
-#   7. Conjugation & phase II  — sulfation, glucuronidation, methylation
-#   8. Electron transfer       — POR, FDX1, FDXR, CYB5A, H6PD, G6PD
-#   9. CYP3A family            — fetal/hepatic CYPs with adrenal relevance
-#  10. Estrogen metabolism      — aromatase + downstream hydroxylation
-#  11. Steroidogenic regulation — transcription factors + ACTH signalling
-#  12. Steroid transport        — efflux pumps + uptake transporters
-#  13. Oxysterol/bile acid      — CYP7B1, CYP27A1 (alternative steroid routes)
-#  14. Other
-
-STEROID_GENES <- c(
-  # ---- 1. Cholesterol supply (de novo + uptake + trafficking) ----
-  "HMGCR",     # HMG-CoA reductase (rate-limiting, de novo cholesterol)
-  "HMGCS1",    # HMG-CoA synthase 1
-  "SQLE",      # squalene epoxidase (de novo)
-  "DHCR7",     # 7-dehydrocholesterol reductase (final step de novo)
-  "CYP51A1",   # lanosterol 14-alpha-demethylase (de novo)
-  "LDLR",      # LDL receptor (cholesterol uptake from LDL)
-  "SCARB1",    # SR-B1 / HDL receptor (selective cholesterol uptake)
-  "NPC1",      # Niemann-Pick C1 (endosomal -> ER cholesterol trafficking)
-  "NPC2",      # Niemann-Pick C2 (endosomal cholesterol transfer)
-  "STARD3",    # StAR-related lipid transfer domain 3 (endosome -> mito)
-  
-  # ---- 2. Mitochondrial cholesterol import ----
-  "STAR",      # steroidogenic acute regulatory protein (rate-limiting import)
-  "TSPO",      # translocator protein 18kDa (outer mito membrane, aids import)
-  "VDAC1",     # voltage-dependent anion channel 1 (outer mito membrane pore)
-  
-  # ---- 3. Core steroidogenic CYP hydroxylases ----
-  "CYP11A1",   # cholesterol side-chain cleavage (P450scc)
-  "CYP11B1",   # 11-beta-hydroxylase (cortisol synthesis, ZF)
-  "CYP11B2",   # aldosterone synthase (ZG)
-  "CYP17A1",   # 17-alpha-hydroxylase / 17,20-lyase
-  "CYP21A2",   # 21-hydroxylase
-  
-  # ---- 4. Hydroxysteroid dehydrogenases (HSDs) ----
-  "HSD3B1",    # 3-beta-HSD type 1 (peripheral, placenta)
-  "HSD3B2",    # 3-beta-HSD type 2 (adrenal, gonad)
-  "HSD11B1",   # 11-beta-HSD type 1 (cortisone -> cortisol reductase)
-  "HSD11B2",   # 11-beta-HSD type 2 (cortisol -> cortisone oxidase)
-  "HSD17B1",   # 17-beta-HSD type 1 (estrone -> estradiol)
-  "HSD17B2",   # 17-beta-HSD type 2 (oxidative, inactivation)
-  "HSD17B3",   # 17-beta-HSD type 3 (androstenedione -> testosterone)
-  "HSD17B4",   # 17-beta-HSD type 4 (peroxisomal, multifunctional)
-  "HSD17B6",   # 17-beta-HSD type 6 (3-alpha-HSD retinol dehydrogenase)
-  "HSD17B10",  # 17-beta-HSD type 10 (mitochondrial, neurosteroids)
-  "HSD17B12",  # 17-beta-HSD type 12 (fatty acid elongation / steroid)
-  "HSD17B14",  # 17-beta-HSD type 14 (retinol / steroid)
-  
-  # ---- 5. Aldo-keto reductases + carbonyl reductases ----
-  "AKR1C1",    # 20-alpha-HSD / 3-beta-HSD
-  "AKR1C2",    # 3-alpha-HSD type 3 (bile acid, DHT inactivation)
-  "AKR1C3",    # type 5 17-beta-HSD / prostaglandin F synthase
-  "AKR1C4",    # 3-alpha-HSD type 1 (hepatic bile acid)
-  "AKR1D1",    # steroid 5-beta-reductase (bile acid + steroid metabolism)
-  "CBR1",      # carbonyl reductase 1 (progesterone -> 20-alpha-DHP)
-  
-  # ---- 6. 5-alpha-reductases ----
-  "SRD5A1",    # 5-alpha-reductase type 1 (skin, liver, adrenal)
-  "SRD5A2",    # 5-alpha-reductase type 2 (prostate, genital)
-  "SRD5A3",    # 5-alpha-reductase type 3 (N-glycosylation + steroid)
-  
-  # ---- 7. Conjugation & phase II metabolism ----
-  "SULT2A1",   # DHEA sulfotransferase (adrenal-specific)
-  "SULT1E1",   # estrogen sulfotransferase
-  "PAPSS2",    # PAPS synthase 2 (sulfation cofactor)
-  "STS",       # steroid sulfatase (desulfation)
-  "UGT2B7",    # UDP-glucuronosyltransferase 2B7 (androgen/estrogen)
-  "UGT2B15",   # UDP-glucuronosyltransferase 2B15 (DHT/androstanediol)
-  "UGT2B17",   # UDP-glucuronosyltransferase 2B17 (testosterone/DHT)
-  "COMT",      # catechol-O-methyltransferase (catechol estrogen inactivation)
-  
-  # ---- 8. Electron transfer & cofactor supply ----
-  "POR",       # P450 oxidoreductase (electron donor for microsomal CYPs)
-  "FDX1",      # ferredoxin 1 / adrenodoxin (electron donor for mito CYPs)
-  "FDXR",      # ferredoxin reductase / adrenodoxin reductase
-  "CYB5A",     # cytochrome b5 (allosteric activator of CYP17A1 lyase)
-  "H6PD",      # hexose-6-phosphate dehydrogenase (ER NADPH for HSD11B1)
-  "G6PD",      # glucose-6-phosphate dehydrogenase (cytosolic NADPH)
-  
-  # ---- 9. CYP3A family (fetal/alternative hydroxylation) ----
-  "CYP3A4",    # major hepatic CYP (6-beta-hydroxylation of steroids)
-  "CYP3A5",    # polymorphic CYP3A (6-beta-hydroxylation, some adrenal)
-  "CYP3A7",    # fetal liver CYP (16-alpha-hydroxylase, fetal adrenal)
-  
-  # ---- 10. Estrogen metabolism ----
-  "CYP19A1",   # aromatase (androgen -> estrogen conversion)
-  "CYP1A1",    # estrogen 2-hydroxylase (catechol estrogen pathway)
-  "CYP1B1",    # estrogen 4-hydroxylase (genotoxic catechol pathway)
-  
-  # ---- 11. Steroidogenic regulation ----
-  "NR5A1",     # SF-1 (steroidogenic factor 1, master TF)
-  "NR0B1",     # DAX1 (dosage-sensitive sex reversal, SF-1 corepressor)
-  "MC2R",      # ACTH receptor (melanocortin 2 receptor)
-  "MRAP",      # MC2R accessory protein (required for MC2R trafficking)
-  "NR4A1",     # Nur77 / NGFI-B (ACTH-inducible TF, steroidogenic)
-  "NR4A2",     # Nurr1 (related orphan nuclear receptor)
-  
-  # ---- 12. Steroid transport ----
-  "ABCB1",     # P-gp / MDR1 (cortisol efflux, broad steroid export)
-  "ABCC1",     # MRP1 (conjugated steroid efflux, sulfates/glucuronides)
-  "ABCG2",     # BCRP (steroid sulfate efflux)
-  "SLCO2B1",   # OATP2B1 (steroid sulfate uptake transporter)
-  "SLC10A6",   # SOAT (sodium-dependent organic anion transporter, DHEAS)
-  
-  # ---- 13. Oxysterol / bile acid crossover ----
-  "CYP7B1",    # oxysterol 7-alpha-hydroxylase (DHEA metabolism, neurosteroids)
-  "CYP27A1"    # sterol 27-hydroxylase (bile acid + 27-OH-cholesterol)
-)
-
-message("Steroid enzyme panel: ", length(STEROID_GENES), " genes defined")
-
-# ---- Category definitions ----
-CATEGORY_LEVELS <- c(
-  "Cholesterol supply", "Cholesterol import", "CYP hydroxylases", "HSDs",
-  "AKR/carbonyl reductases", "5a/b-reductases", "Conjugation & phase II",
-  "Electron transfer & cofactors", "CYP3A family", "Estrogen metabolism",
-  "Steroidogenic regulation", "Steroid transport", "Oxysterol/bile acid", "Other"
-)
-
-assign_steroid_category <- function(g) {
-  dplyr::case_when(
-    g %in% c("HMGCR","HMGCS1","SQLE","DHCR7","CYP51A1",
-             "LDLR","SCARB1","NPC1","NPC2","STARD3")           ~ "Cholesterol supply",
-    g %in% c("STAR","TSPO","VDAC1")                            ~ "Cholesterol import",
-    g %in% c("CYP11A1","CYP11B1","CYP11B2","CYP17A1","CYP21A2") ~ "CYP hydroxylases",
-    g %in% c("HSD3B1","HSD3B2","HSD11B1","HSD11B2","HSD17B1",
-             "HSD17B2","HSD17B3","HSD17B4","HSD17B6",
-             "HSD17B10","HSD17B12","HSD17B14")                  ~ "HSDs",
-    g %in% c("AKR1C1","AKR1C2","AKR1C3","AKR1C4","AKR1D1","CBR1") ~ "AKR/carbonyl reductases",
-    g %in% c("SRD5A1","SRD5A2","SRD5A3")                       ~ "5a/b-reductases",
-    g %in% c("SULT2A1","SULT1E1","PAPSS2","STS",
-             "UGT2B7","UGT2B15","UGT2B17","COMT")              ~ "Conjugation & phase II",
-    g %in% c("POR","FDX1","FDXR","CYB5A","H6PD","G6PD")       ~ "Electron transfer & cofactors",
-    g %in% c("CYP3A4","CYP3A5","CYP3A7")                      ~ "CYP3A family",
-    g %in% c("CYP19A1","CYP1A1","CYP1B1")                     ~ "Estrogen metabolism",
-    g %in% c("NR5A1","NR0B1","MC2R","MRAP","NR4A1","NR4A2")   ~ "Steroidogenic regulation",
-    g %in% c("ABCB1","ABCC1","ABCG2","SLCO2B1","SLC10A6")     ~ "Steroid transport",
-    g %in% c("CYP7B1","CYP27A1")                               ~ "Oxysterol/bile acid",
-    TRUE                                                        ~ "Other"
-  )
-}
-
-cat_cols <- c(
-  "Cholesterol supply"          = "#8DD3C7",
-  "Cholesterol import"          = "#E41A1C",
-  "CYP hydroxylases"            = "#377EB8",
-  "HSDs"                         = "#4DAF4A",
-  "AKR/carbonyl reductases"     = "#984EA3",
-  "5a/b-reductases"             = "#FF7F00",
-  "Conjugation & phase II"      = "#A65628",
-  "Electron transfer & cofactors" = "#F781BF",
-  "CYP3A family"                = "#999999",
-  "Estrogen metabolism"          = "#E7298A",
-  "Steroidogenic regulation"    = "#66A61E",
-  "Steroid transport"            = "#E6AB02",
-  "Oxysterol/bile acid"         = "#A6761D",
-  "Other"                        = "#CCCCCC"
-)
-
-find_best_proteinid <- function(symbol, mat, annot) {
-  sym_vec <- as.character(annot$SYMBOL)
-  pid_vec <- as.character(annot$ProteinID)
-  in_mat  <- pid_vec %in% rownames(mat)
-  # 1) Exact match
-  idx <- which(sym_vec == symbol & in_mat)
-  # 2) Grepl fallback for protein groups (e.g., "HSD17B4;SCP2")
-  if (length(idx) == 0) {
-    pattern <- paste0("(^|;|,|\\s)", symbol, "($|;|,|\\s)")
-    idx <- which(grepl(pattern, sym_vec) & in_mat)
-  }
-  if (length(idx) == 0) return(NA_character_)
-  pids <- pid_vec[idx]
-  if (length(pids) == 1) return(pids)
-  v <- apply(mat[pids, , drop = FALSE], 1, var, na.rm = TRUE)
-  pids[which.max(v)]
-}
-
-# Override pick_best_row_per_symbol with the same grepl-fallback logic
-# (the main pipeline version uses exact match only)
-pick_best_row_per_symbol <- function(symbols, mat, annot_tbl) {
-  sym_vec <- as.character(annot_tbl$SYMBOL)
-  pid_vec <- as.character(annot_tbl$ProteinID)
-  in_mat  <- pid_vec %in% rownames(mat)
-  out_pid <- character(0); out_sym <- character(0)
-  for (sym in symbols) {
-    # Exact match first
-    idx <- which(sym_vec == sym & in_mat)
-    # Grepl fallback for protein groups
-    if (length(idx) == 0) {
-      pattern <- paste0("(^|;|,|\\s)", sym, "($|;|,|\\s)")
-      idx <- which(grepl(pattern, sym_vec) & in_mat)
-    }
-    if (length(idx) == 0) next
-    pids <- pid_vec[idx]
-    if (length(pids) == 1) {
-      out_pid <- c(out_pid, pids); out_sym <- c(out_sym, sym); next
-    }
-    v <- apply(mat[pids, , drop = FALSE], 1, var, na.rm = TRUE)
-    best <- pids[which.max(v)]
-    out_pid <- c(out_pid, best); out_sym <- c(out_sym, sym)
-  }
-  out <- out_pid; names(out) <- out_sym; out
-}
-
-# Helper: search DE results for a symbol (exact + grepl fallback)
-find_de_result <- function(sym, results_df) {
-  sym_vec <- as.character(results_df$SYMBOL)
-  idx <- which(sym_vec == sym)
-  if (length(idx) == 0) {
-    pattern <- paste0("(^|;|,|\\s)", sym, "($|;|,|\\s)")
-    idx <- which(grepl(pattern, sym_vec))
-  }
-  if (length(idx) == 0) return(results_df[0, ])
-  dr <- results_df[idx, , drop = FALSE]
-  dr[order(dr$adj.P.Val), ][1, , drop = FALSE]
-}
-
-# ---- Functional pathway modules (biologically coherent) ----
-STEROID_MODULES <- list(
-  Cholesterol_supply       = c("HMGCR","HMGCS1","SQLE","LDLR","SCARB1","NPC1"),
-  Cholesterol_import       = c("STAR","TSPO","VDAC1"),
-  Mito_initiation          = c("CYP11A1","FDX1","FDXR"),
-  Androgenic_routing       = c("CYP17A1","CYB5A","AKR1C3","HSD17B3"),
-  Corticosteroid_completion = c("CYP11B1","CYP11B2","CYP21A2","POR"),
-  bHSD3_axis               = c("HSD3B1","HSD3B2"),
-  Conjugation_sulfation    = c("SULT2A1","SULT1E1","PAPSS2","STS"),
-  Glucuronidation          = c("UGT2B7","UGT2B15","UGT2B17"),
-  AKR_metabolism           = c("AKR1C1","AKR1C2","AKR1C3","AKR1C4","AKR1D1"),
-  Electron_transfer        = c("FDX1","FDXR","POR","CYB5A","H6PD","G6PD"),
-  Estrogen_pathway         = c("CYP19A1","HSD17B1","CYP1A1","CYP1B1","SULT1E1"),
-  Steroidogenic_regulation = c("NR5A1","NR0B1","MC2R","MRAP","NR4A1"),
-  Steroid_export           = c("ABCB1","ABCC1","ABCG2"),
-  Fetal_steroidogenesis    = c("CYP3A7","CYP17A1","CYB5A","SULT2A1")
-)
-module_cols <- c(
-  Cholesterol_supply="#8DD3C7", Cholesterol_import="#E41A1C",
-  Mito_initiation="#377EB8", Androgenic_routing="#FF7F00",
-  Corticosteroid_completion="#4DAF4A", bHSD3_axis="#984EA3",
-  Conjugation_sulfation="#A65628", Glucuronidation="#FDBF6F",
-  AKR_metabolism="#F781BF", Electron_transfer="#66C2A5",
-  Estrogen_pathway="#E7298A", Steroidogenic_regulation="#66A61E",
-  Steroid_export="#E6AB02", Fetal_steroidogenesis="#B3B3B3"
-)
-
-# ---- Protein ratios (pseudo-enzyme activity surrogates) ----
-RATIO_DEFS <- list(
-  list(name="HSD3B2/HSD3B1",      num="HSD3B2",  den="HSD3B1",
-       bio="Adrenal vs peripheral 3bHSD isoform switch"),
-  list(name="STAR/CYP11A1",       num="STAR",     den="CYP11A1",
-       bio="Cholesterol import vs side-chain cleavage"),
-  list(name="CYP17A1/CYP11B1",    num="CYP17A1",  den="CYP11B1",
-       bio="Androgenic routing vs glucocorticoid completion"),
-  list(name="CYP17A1/CYP11B2",    num="CYP17A1",  den="CYP11B2",
-       bio="Androgenic routing vs mineralocorticoid completion"),
-  list(name="SULT2A1/STS",        num="SULT2A1",  den="STS",
-       bio="Sulfation vs desulfation balance"),
-  list(name="FDX1/POR",           num="FDX1",     den="POR",
-       bio="Mitochondrial vs microsomal electron transfer"),
-  list(name="CYB5A/POR",          num="CYB5A",    den="POR",
-       bio="CYP17A1 lyase cofactor vs general microsomal"),
-  list(name="CYP19A1/CYP17A1",    num="CYP19A1",  den="CYP17A1",
-       bio="Estrogen vs androgen pathway routing"),
-  list(name="HMGCR/LDLR",         num="HMGCR",    den="LDLR",
-       bio="De novo synthesis vs uptake cholesterol supply"),
-  list(name="NR5A1/NR0B1",        num="NR5A1",    den="NR0B1",
-       bio="SF-1 activation vs DAX1 repression balance"),
-  list(name="STAR/TSPO",          num="STAR",     den="TSPO",
-       bio="Classical vs alternative mito cholesterol import"),
-  list(name="AKR1D1/SRD5A1",      num="AKR1D1",   den="SRD5A1",
-       bio="5-beta-reduction (bile) vs 5-alpha-reduction (androgen)")
-)
-
-fisher_z_test <- function(r1,r2,n1,n2) {
-  r1<-pmin(pmax(r1,-0.999),0.999); r2<-pmin(pmax(r2,-0.999),0.999)
-  2*pnorm(-abs((atanh(r1)-atanh(r2))/sqrt(1/(n1-3)+1/(n2-3))))
-}
-
-# ---- Curated known biochemical interactions ----
-known_interactions <- tibble::tribble(~from, ~to, ~relation,
-                                      # Cholesterol supply -> import
-                                      "LDLR",    "NPC1",    "LDL cholesterol -> endosomal trafficking",
-                                      "SCARB1",  "STAR",    "HDL cholesterol -> mito import",
-                                      "NPC1",    "NPC2",    "Endosomal cholesterol handoff",
-                                      "NPC2",    "STAR",    "Endosome -> mito cholesterol transfer",
-                                      "HMGCR",   "SQLE",    "De novo cholesterol pathway",
-                                      "SQLE",    "DHCR7",   "De novo cholesterol pathway",
-                                      # Mito import -> first CYP
-                                      "STAR",    "CYP11A1", "Cholesterol -> pregnenolone",
-                                      "TSPO",    "STAR",    "Mito import cooperation",
-                                      "VDAC1",   "TSPO",    "Outer mito membrane complex",
-                                      # Core steroidogenesis cascade
-                                      "CYP11A1", "CYP17A1", "Pregnenolone -> 17OH-pregnenolone",
-                                      "CYP11A1", "HSD3B2",  "Pregnenolone -> progesterone",
-                                      "HSD3B2",  "CYP21A2", "Progesterone -> 11-deoxycortisol",
-                                      "HSD3B2",  "CYP17A1", "Progesterone -> 17OH-progesterone",
-                                      "CYP21A2", "CYP11B1", "11-deoxycortisol -> cortisol",
-                                      "CYP21A2", "CYP11B2", "11-deoxycorticosterone -> aldosterone",
-                                      # Androgen pathway
-                                      "CYP17A1", "CYB5A",   "Lyase activity allosteric activation",
-                                      "CYP17A1", "HSD17B3", "Androstenedione -> testosterone",
-                                      "CYP17A1", "AKR1C3",  "Androstenedione -> testosterone (alternative)",
-                                      "CYP17A1", "SULT2A1", "DHEA -> DHEA-S",
-                                      # Estrogen pathway
-                                      "CYP19A1", "HSD17B1", "Estrone -> estradiol",
-                                      "CYP19A1", "CYP1A1",  "Estradiol -> 2-OH-estradiol",
-                                      "CYP19A1", "CYP1B1",  "Estradiol -> 4-OH-estradiol",
-                                      "CYP1A1",  "COMT",    "Catechol estrogen methylation",
-                                      "CYP1B1",  "COMT",    "Catechol estrogen methylation",
-                                      # Sulfation / desulfation
-                                      "SULT2A1", "PAPSS2",  "PAPS cofactor supply for DHEA sulfation",
-                                      "STS",     "SULT2A1", "Sulfatase <-> sulfotransferase (opposing)",
-                                      "SULT1E1", "PAPSS2",  "PAPS cofactor for estrogen sulfation",
-                                      # Glucuronidation
-                                      "SRD5A1",  "UGT2B17", "DHT -> DHT-glucuronide",
-                                      "AKR1C2",  "UGT2B7",  "3-alpha-diol -> glucuronide conjugate",
-                                      # Electron transfer
-                                      "POR",     "CYP17A1", "Electron donor (microsomal)",
-                                      "POR",     "CYP21A2", "Electron donor (microsomal)",
-                                      "POR",     "CYP19A1", "Electron donor (microsomal)",
-                                      "POR",     "CYP3A4",  "Electron donor (microsomal)",
-                                      "FDXR",    "FDX1",    "Electron transfer chain (mito)",
-                                      "FDX1",    "CYP11A1", "Electron donor (mito)",
-                                      "FDX1",    "CYP11B1", "Electron donor (mito)",
-                                      "FDX1",    "CYP11B2", "Electron donor (mito)",
-                                      "H6PD",    "HSD11B1", "ER NADPH supply for cortisone reductase",
-                                      # Cortisol metabolism
-                                      "HSD11B1", "HSD11B2", "Cortisol <-> cortisone interconversion",
-                                      # Reductases
-                                      "SRD5A1",  "AKR1C1",  "DHT downstream metabolism",
-                                      "SRD5A1",  "AKR1C2",  "5-alpha-reduced steroid metabolism",
-                                      "AKR1D1",  "AKR1C4",  "5-beta-reduction -> 3-alpha-reduction (bile acid)",
-                                      # ACTH regulation of steroidogenesis
-                                      "MC2R",    "MRAP",    "ACTH receptor complex",
-                                      "MC2R",    "STAR",    "ACTH -> STAR transcription",
-                                      "MC2R",    "CYP11A1", "ACTH -> steroidogenic enzyme induction",
-                                      "NR5A1",   "STAR",    "SF-1 transcriptional activation",
-                                      "NR5A1",   "CYP11A1", "SF-1 transcriptional activation",
-                                      "NR5A1",   "CYP17A1", "SF-1 transcriptional activation",
-                                      "NR0B1",   "NR5A1",   "DAX1 repression of SF-1 targets",
-                                      # Steroid transport
-                                      "ABCB1",   "HSD11B2", "Cortisol efflux reduces intracellular inactivation need",
-                                      "ABCC1",   "SULT2A1", "Sulfated steroid efflux",
-                                      "SLCO2B1", "STS",     "Sulfated steroid uptake -> desulfation",
-                                      # Oxysterol crossover
-                                      "CYP27A1", "CYP7B1",  "27-OH-cholesterol -> 7-alpha-hydroxylation",
-                                      "CYP7B1",  "HSD3B1",  "7-alpha-OH-DHEA metabolism"
-)
-
-message("Panel: ",length(STEROID_GENES)," genes, ",length(STEROID_MODULES)," modules, ",
-        length(RATIO_DEFS)," ratios, ",nrow(known_interactions)," known interactions defined")
-
-# ==========================================================
-# ---- 10.1  Detection table ----
-# ==========================================================
-message("\n---- 10.1 Detection table ----")
-
-detection_list <- lapply(STEROID_GENES, function(sym) {
-  ps<-find_best_proteinid(sym,expr_log2,protein_annot_filt)
-  pl<-find_best_proteinid(sym,expr_log2_imp,protein_annot_filt_de)
-  pr<-find_best_proteinid(sym,as.matrix(expr_a),protein_annot)
-  is<-!is.na(ps); il<-!is.na(pl); ir<-!is.na(pr)
-  bp<-dplyr::coalesce(ps,pl,pr)
-  nn<-nt<-NA_integer_; mn<-mt<-NA_real_
-  if(!is.na(bp)&&bp %in% rownames(expr_a)){
-    nids<-pheno_a$.sample_id[pheno_a$Group=="normal"]; tids<-pheno_a$.sample_id[pheno_a$Group=="tumor"]
-    vn<-as.numeric(expr_a[bp,intersect(nids,colnames(expr_a))])
-    vt<-as.numeric(expr_a[bp,intersect(tids,colnames(expr_a))])
-    nn<-sum(!is.na(vn));nt<-sum(!is.na(vt))
-    mn<-mean(log2(vn+LOG_PSEUDOCOUNT),na.rm=TRUE);mt<-mean(log2(vt+LOG_PSEUDOCOUNT),na.rm=TRUE)}
-  dr<-find_de_result(sym, results)
-  lfc<-if(nrow(dr)>0) as.numeric(dr$logFC[1]) else NA_real_
-  ap<-if(nrow(dr)>0) as.numeric(dr$adj.P.Val[1]) else NA_real_
-  tibble::tibble(Gene=sym, Category=assign_steroid_category(sym),
-                 ProteinID=ifelse(is.na(bp),"--",bp), In_Strict=is, In_Liberal=il,
-                 Status=dplyr::case_when(is~"Strict+Liberal",il~"Liberal only",ir~"Raw only",TRUE~"Not detected"),
-                 N_normal=nn, N_tumor=nt, Mean_log2_N=round(mn,2), Mean_log2_T=round(mt,2),
-                 logFC_TvN=round(lfc,3), adj_P_Val=signif(ap,4))
-})
-detection_df <- dplyr::bind_rows(detection_list)
-write.csv(detection_df,file.path(SEC10_DIR,"10.1_detection.csv"),row.names=FALSE)
-
-message("\nDetection summary (", nrow(detection_df), " genes in panel):")
-print(table(detection_df$Status))
-
-message("\nDetection per category:")
-cat_det <- detection_df %>%
-  dplyr::group_by(Category) %>%
-  dplyr::summarise(
-    n_panel = dplyr::n(),
-    n_strict = sum(In_Strict),
-    n_liberal = sum(In_Liberal & !In_Strict),
-    n_detected = sum(Status != "Not detected"),
-    pct = round(100 * n_detected / n_panel, 0),
-    genes_missing = paste(Gene[Status == "Not detected"], collapse = ", "),
-    .groups = "drop") %>%
-  dplyr::arrange(dplyr::desc(n_panel))
-print(as.data.frame(cat_det %>% dplyr::select(-genes_missing)))
-if(any(cat_det$genes_missing != "")) {
-  message("\nMissing genes by category:")
-  for(i in seq_len(nrow(cat_det))) {
-    if(cat_det$genes_missing[i] != "")
-      message("  ", cat_det$Category[i], ": ", cat_det$genes_missing[i])
-  }
-}
-
-# Bar chart: detection by status (integer y-axis)
-ds<-detection_df %>% dplyr::count(Status)
-print(ggplot(ds,aes(x=Status,y=n,fill=Status))+geom_col(alpha=0.85)+geom_text(aes(label=n),vjust=-0.5)+
-        scale_fill_manual(values=c("Strict+Liberal"="steelblue","Liberal only"="darkorange",
-                                   "Raw only"="grey50","Not detected"="grey80"))+
-        scale_y_continuous(breaks=function(x) seq(0,max(x),by=max(1,ceiling(max(x)/10))))+
-        theme_minimal()+
-        labs(title=paste0("Steroid enzyme detection (",sum(ds$n[ds$Status!="Not detected"]),
-                          "/",sum(ds$n)," genes detected)"),x="",y="Count")+theme(legend.position="none",
-                                                                                  axis.text.x=element_text(angle=25,hjust=1)))
-
-# Bar chart: detection TIER per functional category (strict / liberal / raw / not detected)
-# Compute totals per tier for display
-n_strict <- sum(detection_df$Status == "Strict+Liberal")
-n_liberal <- sum(detection_df$Status == "Liberal only")
-n_raw <- sum(detection_df$Status == "Raw only")
-n_notdet <- sum(detection_df$Status == "Not detected")
-
-cat_tier <- detection_df %>%
-  dplyr::mutate(
-    Category = factor(Category, levels = rev(CATEGORY_LEVELS)),
-    Tier = factor(Status, levels = c("Strict+Liberal","Liberal only","Raw only","Not detected"))
-  )
-print(ggplot(cat_tier, aes(x = Category, fill = Tier)) +
-        geom_bar(alpha = 0.85, position = "stack") +
-        coord_flip() +
-        scale_fill_manual(
-          values = c("Strict+Liberal" = "steelblue", "Liberal only" = "darkorange",
-                     "Raw only" = "#B0B0B0", "Not detected" = "#E8E8E8"),
-          labels = c(
-            paste0("Strict+Liberal (n=", n_strict, ")"),
-            paste0("Liberal only (n=", n_liberal, ")"),
-            paste0("Raw only (n=", n_raw, ")"),
-            paste0("Not detected (n=", n_notdet, ")")
-          )) +
-        scale_y_continuous(breaks = function(x) seq(0, max(x), by = 1)) +
-        theme_minimal() +
-        labs(title = paste0("Detection tier per functional category (",
-                            n_strict + n_liberal + n_raw, "/", nrow(detection_df), " detected)"),
-             x = "", y = "Number of genes", fill = "") +
-        theme(legend.position = "top"))
-
-# Summary: total detected per tier
-tier_summary <- detection_df %>% dplyr::count(Status)
-message("\nDetection tier summary:")
-for(i in seq_len(nrow(tier_summary)))
-  message("  ", tier_summary$Status[i], ": ", tier_summary$n[i])
-
-# ==========================================================
-# ---- 10.2  TUMOR vs NORMAL ----
-# ==========================================================
-message("\n---- 10.2 Tumor vs normal ----")
-
-detected_strict<-detection_df %>% dplyr::filter(In_Strict) %>% dplyr::pull(Gene)
-detected_liberal_only<-detection_df %>% dplyr::filter(!In_Strict,In_Liberal) %>% dplyr::pull(Gene)
-detected_raw_only<-detection_df %>% dplyr::filter(!In_Strict,!In_Liberal,Status=="Raw only") %>% dplyr::pull(Gene)
-detected_all<-c(detected_strict,detected_liberal_only)
-# Also track raw-only for annotation (included in hm_steroid via imputed matrix)
-detected_all_extended<-c(detected_all, detected_raw_only)
-
-message("Detected genes:  strict=",length(detected_strict),
-        "  liberal_only=",length(detected_liberal_only),
-        "  raw_only=",length(detected_raw_only),
-        "  not_detected=",sum(detection_df$Status=="Not detected"),
-        "  total_usable=",length(detected_all_extended),"/",length(STEROID_GENES))
-
-# Collect expression for ALL detectable genes
-sl<-list()
-for(sym in detected_all_extended){
-  if(sym %in% detected_strict){
-    pid<-find_best_proteinid(sym,expr_log2,protein_annot_filt); mu<-expr_log2; src<-"strict"
-  } else if(sym %in% detected_liberal_only){
-    pid<-find_best_proteinid(sym,expr_log2_imp,protein_annot_filt_de); mu<-expr_log2_imp; src<-"liberal"
-  } else {
-    # Raw-only: use imputed matrix (expr_log2_imp) if found there, else raw
-    pid<-find_best_proteinid(sym,expr_log2_imp,protein_annot_filt_de)
-    if(!is.na(pid)){ mu<-expr_log2_imp; src<-"raw_imp"
-    } else {
-      pid<-find_best_proteinid(sym,as.matrix(expr_a),protein_annot)
-      if(!is.na(pid)){ mu<-log2(as.matrix(expr_a)+LOG_PSEUDOCOUNT); src<-"raw"
-      } else next
-    }
-  }
-  if(is.na(pid)) next; v<-as.numeric(mu[pid,]); names(v)<-colnames(mu)
-  sl[[sym]]<-tibble::tibble(Gene=sym,Sample=names(v),Expression=v,Source=src)}
-steroid_long<-dplyr::bind_rows(sl) %>%
-  dplyr::left_join(pheno_a %>% dplyr::select(.sample_id,Group),by=c("Sample"=".sample_id")) %>%
-  dplyr::filter(!is.na(Group)) %>%
-  dplyr::mutate(Category=assign_steroid_category(Gene),Category=factor(Category,levels=CATEGORY_LEVELS))
-
-# Facet labels
-stl<-steroid_long %>% dplyr::group_by(Gene,Category) %>%
-  dplyr::summarise(p_val=tryCatch(wilcox.test(Expression[Group=="tumor"],Expression[Group=="normal"])$p.value,
-                                  error=function(e)NA_real_),.groups="drop") %>%
-  dplyr::left_join(detection_df %>% dplyr::select(Gene,logFC_TvN,adj_P_Val,Status),by="Gene") %>%
-  dplyr::mutate(
-    tier_mark = dplyr::case_when(Status=="Liberal only" ~ "*", Status=="Raw only" ~ "\u2020", TRUE ~ ""),
-    fl=paste0(Gene, tier_mark, "\n(p=",
-              ifelse(is.finite(p_val),signif(p_val,2),"NA"),
-              ifelse(is.finite(logFC_TvN),paste0(", FC=",round(logFC_TvN,2)),""),")")) %>%
-  dplyr::arrange(Category,dplyr::desc(abs(logFC_TvN)))
-steroid_long<-steroid_long %>% dplyr::left_join(stl %>% dplyr::select(Gene,fl),by="Gene") %>%
-  dplyr::mutate(fl=factor(fl,levels=stl$fl))
-
-# Combined violin panel
-ng<-dplyr::n_distinct(steroid_long$Gene); nc<-6; nr<-ceiling(ng/nc)
-cp<-ggplot(steroid_long,aes(x=Group,y=Expression,color=Group))+
-  geom_violin(fill=NA,linewidth=0.4,alpha=0.5)+geom_jitter(width=0.12,size=1.2,alpha=0.55)+
-  scale_color_manual(values=GROUP_COLORS_TN)+facet_wrap(~fl,scales="free_y",ncol=nc)+
-  theme_minimal(base_size=10)+labs(title=paste0("Steroid enzymes: Normal vs Tumor (",ng," detected / ",length(STEROID_GENES)," in panel)"),
-                                   subtitle="* = liberal filter only, \u2020 = raw only",x="",y="log2 expression")+
-  theme(legend.position="none",strip.text=element_text(size=7.5,face="bold"))
-print(cp); ggsave(file.path(SEC10_DIR,"10.2_violin_combined.pdf"),cp,width=nc*2.5,height=nr*2.8,limitsize=FALSE)
-
-# Volcano — include ALL detected genes (strict + liberal + raw)
-sde<-detection_df %>% dplyr::filter(Status != "Not detected") %>%
-  dplyr::mutate(Category=factor(assign_steroid_category(Gene),levels=CATEGORY_LEVELS),
-                significant=!is.na(adj_P_Val)&adj_P_Val<DE_FDR&!is.na(logFC_TvN)&abs(logFC_TvN)>DE_LOGFC,
-                nlp=ifelse(is.finite(adj_P_Val)&adj_P_Val>0,-log10(adj_P_Val),NA_real_),
-                sig_star=dplyr::case_when(is.na(adj_P_Val)~"",adj_P_Val<0.001~"***",adj_P_Val<0.01~"**",
-                                          adj_P_Val<0.05~"*",adj_P_Val<0.1~"+",TRUE~""))
-bg<-results %>% dplyr::mutate(logFC=as.numeric(logFC),adj.P.Val=as.numeric(adj.P.Val),
-                              nlp=ifelse(is.finite(adj.P.Val)&adj.P.Val>0,-log10(adj.P.Val),NA_real_)) %>%
-  dplyr::filter(is.finite(logFC),is.finite(nlp))
-fg<-sde %>% dplyr::filter(is.finite(logFC_TvN),is.finite(nlp))
-
-vp<-ggplot()+geom_point(data=bg,aes(x=logFC,y=nlp),color="grey80",size=0.6,alpha=0.4)+
-  geom_hline(yintercept=-log10(DE_FDR),linetype="dashed",linewidth=0.4)+
-  geom_vline(xintercept=c(-DE_LOGFC,DE_LOGFC),linetype="dashed",linewidth=0.4)+
-  geom_point(data=fg,aes(x=logFC_TvN,y=nlp,color=Category,shape=significant),size=3.5,alpha=0.9)+
-  scale_color_manual(values=cat_cols)+scale_shape_manual(values=c("TRUE"=17,"FALSE"=16))+
-  ggrepel::geom_text_repel(data=fg,aes(x=logFC_TvN,y=nlp,label=Gene),size=3,fontface="bold",max.overlaps=30)+
-  theme_minimal()+labs(title="Volcano: steroid enzymes in proteome context",x="log2 FC (T vs N)",y="-log10 adj.P")
-print(vp); ggsave(file.path(SEC10_DIR,"10.2_volcano.pdf"),vp,width=10,height=7)
-
-# Ranked lollipop
-rd<-sde %>% dplyr::filter(is.finite(logFC_TvN)) %>% dplyr::arrange(logFC_TvN)
-lp<-ggplot(rd,aes(x=logFC_TvN,y=reorder(Gene,logFC_TvN),color=Category))+
-  geom_segment(aes(xend=0,yend=reorder(Gene,logFC_TvN)),linewidth=0.6,alpha=0.7)+
-  geom_point(aes(size=nlp,shape=significant),alpha=0.85)+scale_color_manual(values=cat_cols)+
-  scale_size_continuous(range=c(2,7))+scale_shape_manual(values=c("TRUE"=17,"FALSE"=16))+
-  geom_text(aes(label=sig_star),hjust=ifelse(rd$logFC_TvN>0,-0.8,1.8),size=3.5,color="grey30")+
-  geom_vline(xintercept=0)+geom_vline(xintercept=c(-DE_LOGFC,DE_LOGFC),linetype="dashed",color="grey60")+
-  theme_minimal()+labs(title="Steroid enzymes ranked by FC",x="log2 FC",y="")+
-  theme(axis.text.y=element_text(size=8,face="bold"))
-print(lp); ggsave(file.path(SEC10_DIR,"10.2_lollipop.pdf"),lp,width=10,height=max(5,nrow(rd)*0.3))
-
-# Category bar
-cr<-sde %>% dplyr::filter(is.finite(logFC_TvN)) %>% dplyr::group_by(Category) %>%
-  dplyr::summarise(n=dplyr::n(),mfc=mean(logFC_TvN),se=sd(logFC_TvN)/sqrt(dplyr::n()),
-                   ns=sum(significant,na.rm=TRUE),
-                   cp=tryCatch({if(dplyr::n()>=3)t.test(logFC_TvN)$p.value else NA_real_},error=function(e)NA_real_),
-                   .groups="drop") %>%
-  dplyr::mutate(ss=dplyr::case_when(is.na(cp)~"",cp<0.001~"***",cp<0.01~"**",cp<0.05~"*",cp<0.1~"+",TRUE~""))
-print(ggplot(cr,aes(x=mfc,y=reorder(Category,mfc),fill=Category))+geom_col(alpha=0.8)+
-        geom_errorbarh(aes(xmin=mfc-se,xmax=mfc+se),height=0.25,color="grey30")+
-        geom_text(aes(label=paste0(ss," (n=",n,")")),hjust=ifelse(cr$mfc>0,-0.05,1.05),size=3)+
-        scale_fill_manual(values=cat_cols,guide="none")+geom_vline(xintercept=0)+theme_minimal()+
-        labs(title="Category mean FC (T vs N)",x="Mean log2 FC",y=""))
-write.csv(sde %>% dplyr::arrange(logFC_TvN),file.path(SEC10_DIR,"10.2_DE_ranked.csv"),row.names=FALSE)
-
-# ==========================================================
-# Build z-score matrix for all subsequent analyses
-# ==========================================================
-# Three tiers: strict (highest quality) > liberal (imputed) > raw-only (imputed)
-# All tiers are z-scored row-wise to a common scale.
-
-# Tier 1: strict-filtered genes (from z_score_normalized_data)
-steroid_sel<-pick_best_row_per_symbol(detected_all_extended,z_score_normalized_data,protein_annot_filt)
-strict_mat<-if(length(steroid_sel)>0){m<-z_score_normalized_data[steroid_sel,,drop=FALSE];rownames(m)<-names(steroid_sel);m} else NULL
-
-# Tier 2: liberal-only genes (from imputed expr_log2_imp, z-scored)
-liberal_sel<-list()
-for(sym in detected_liberal_only){if(sym %in% names(steroid_sel)) next
-  pid<-find_best_proteinid(sym,expr_log2_imp,protein_annot_filt_de); if(!is.na(pid)) liberal_sel[[sym]]<-pid}
-lib_z<-if(length(liberal_sel)>0){m<-zscore_rows_na_safe(expr_log2_imp[unlist(liberal_sel),pheno_a$.sample_id,drop=FALSE],na_to_zero=TRUE);rownames(m)<-names(liberal_sel);m} else NULL
-
-# Tier 3: raw-only genes (from imputed matrix or raw data, z-scored)
-raw_sel<-list()
-for(sym in detected_raw_only){
-  if(sym %in% names(steroid_sel) || sym %in% names(liberal_sel)) next
-  pid<-find_best_proteinid(sym,expr_log2_imp,protein_annot_filt_de)
-  if(is.na(pid)) pid<-find_best_proteinid(sym,as.matrix(expr_a),protein_annot)
-  if(!is.na(pid) && pid %in% rownames(expr_log2_imp)) raw_sel[[sym]]<-pid
-}
-raw_z<-if(length(raw_sel)>0){m<-zscore_rows_na_safe(expr_log2_imp[unlist(raw_sel),pheno_a$.sample_id,drop=FALSE],na_to_zero=TRUE);rownames(m)<-names(raw_sel);m} else NULL
-
-hm_steroid<-rbind(strict_mat,lib_z,raw_z)
-
-message("Z-score matrix (hm_steroid): ",nrow(hm_steroid)," genes × ",ncol(hm_steroid)," samples")
-message("  Strict: ",length(steroid_sel),"  Liberal: ",length(liberal_sel),"  Raw: ",length(raw_sel))
-
-# ==========================================================
-# ---- 10.2b  SHARED SETUP for all downstream analyses ----
-# ==========================================================
-#
-# This block builds the shared objects used by 10.3--10.17.
-# Run this ONCE after 10.0--10.2.  After that, each section
-# 10.3--10.17 can be run independently in any order.
-#
-# Objects created here:
-#   STEROID_READY      — TRUE if >=3 enzymes detected
-#   hm_steroid         — z-score matrix (genes x samples)
-#   steroid_categories — category label per gene
-#   tumor_cols_10      — tumor sample IDs in hm_steroid
-#   normal_cols_10     — normal sample IDs in hm_steroid
-#   steroid_long       — long-format expression (from 10.2)
-#   ann_col_10         — pheatmap column annotation
-#   ann_row_10         — pheatmap row annotation
-#   ann_colors_10      — pheatmap colour palette list
-#   hc10               — RdBu colour ramp (100 colours)
-#   ep10               — cluster palette + Normal grey
-
-STEROID_READY <- !is.null(hm_steroid) && nrow(hm_steroid) >= 3
-
-if (!STEROID_READY) {
-  message("Fewer than 3 enzymes detected -- sections 10.3-10.17 will be skipped.")
-} else {
-  message("STEROID_READY = TRUE  (",nrow(hm_steroid)," genes in hm_steroid)")
-  
-  steroid_categories<-assign_steroid_category(rownames(hm_steroid))
-  tumor_cols_10<-intersect(colnames(hm_steroid),pheno_t$.sample_id)
-  normal_cols_10<-intersect(colnames(hm_steroid),pheno_a$.sample_id[pheno_a$Group=="normal"])
-  
-  # Common annotation objects
-  ann_col_10<-data.frame(Group=pheno_a$Group,row.names=pheno_a$.sample_id,stringsAsFactors=FALSE)
-  if(exists("pheno_t")&&"Cluster_CCP" %in% colnames(pheno_t)){
-    clk<-setNames(as.character(pheno_t$Cluster_CCP),pheno_t$.sample_id)
-    ann_col_10$Cluster<-ifelse(rownames(ann_col_10) %in% names(clk),clk[rownames(ann_col_10)],"Normal")}
-  if(COL_DIAGNOSIS %in% colnames(pheno_a)){
-    dx10<-dplyr::case_when(is.na(pheno_a[[COL_DIAGNOSIS]])|as.character(pheno_a[[COL_DIAGNOSIS]])==""~"normal",
-                           as.character(pheno_a[[COL_DIAGNOSIS]])=="1"~"ACC",as.character(pheno_a[[COL_DIAGNOSIS]])=="2"~"ACA",
-                           as.character(pheno_a[[COL_DIAGNOSIS]])=="3"~"ACX",TRUE~as.character(pheno_a[[COL_DIAGNOSIS]]))
-    ann_col_10$Diagnosis<-factor(dx10,levels=c("ACC","ACA","ACX","normal"))}
-  if("Cluster" %in% colnames(ann_col_10)) ann_col_10<-ann_col_10[,c("Cluster",setdiff(colnames(ann_col_10),"Cluster")),drop=FALSE]
-  
-  ann_row_10<-data.frame(Category=factor(steroid_categories,levels=CATEGORY_LEVELS),row.names=rownames(hm_steroid))
-  ann_colors_10<-list(Group=GROUP_COLORS_TN,Category=cat_cols)
-  if("Cluster" %in% colnames(ann_col_10)){ep<-c(cluster_pal,Normal="grey80");ann_colors_10$Cluster<-ep[intersect(names(ep),unique(ann_col_10$Cluster))]}
-  if("Diagnosis" %in% colnames(ann_col_10)) ann_colors_10$Diagnosis<-c(ACC="deepskyblue",ACA="orange",ACX="darkgreen",normal="grey70")
-  
-  hc10<-colorRampPalette(rev(RColorBrewer::brewer.pal(11,"RdBu")))(100)
-  ep10<-c(cluster_pal,Normal="grey70")
-}
-
-# ==========================================================
-# ---- 10.3  Steroid-only PCA ----
-# ==========================================================
-message("\n---- 10.3 PCA ----")
-
-if(!STEROID_READY){ message("  Skip 10.3: run 10.2b first.") } else {
-  
-  pca_s<-prcomp(t(hm_steroid),scale.=FALSE)
-  pve<-round(100*summary(pca_s)$importance[2,1:5],1)
-  pdf_s<-as.data.frame(pca_s$x) %>% tibble::rownames_to_column("Sample") %>%
-    dplyr::left_join(pheno_a %>% dplyr::select(.sample_id,Group),by=c("Sample"=".sample_id"))
-  if("Cluster" %in% colnames(ann_col_10)){ck<-ann_col_10$Cluster;names(ck)<-rownames(ann_col_10);pdf_s$Cluster<-ck[pdf_s$Sample]}
-  
-  print(ggplot(pdf_s,aes(x=PC1,y=PC2,color=Cluster,shape=Group))+geom_point(size=3.5,alpha=0.85)+
-          scale_color_manual(values=ep10)+scale_shape_manual(values=c(normal=17,tumor=16))+theme_minimal()+
-          labs(x=paste0("PC1 (",pve[1],"%)"),y=paste0("PC2 (",pve[2],"%)"),title="PCA steroid panel -- by cluster"))
-  print(ggplot(pdf_s,aes(x=PC1,y=PC2,color=Group))+geom_point(size=3,alpha=0.8)+
-          scale_color_manual(values=GROUP_COLORS_TN)+theme_minimal()+
-          labs(x=paste0("PC1 (",pve[1],"%)"),y=paste0("PC2 (",pve[2],"%)"),title="PCA steroid panel -- T vs N"))
-  
-  ld<-as.data.frame(pca_s$rotation[,1:2]) %>% tibble::rownames_to_column("Gene") %>%
-    dplyr::mutate(Category=assign_steroid_category(Gene))
-  print(ggplot(ld,aes(x=PC1,y=PC2,color=Category))+geom_point(size=3)+
-          ggrepel::geom_text_repel(aes(label=Gene),size=3,fontface="bold",max.overlaps=25)+
-          geom_hline(yintercept=0,linetype="dashed")+geom_vline(xintercept=0,linetype="dashed")+
-          scale_color_manual(values=cat_cols)+theme_minimal()+
-          labs(title="PCA loadings: which enzymes drive separation?"))
-  write.csv(ld,file.path(SEC10_DIR,"10.3_PCA_loadings.csv"),row.names=FALSE)
-  
-} # end 10.3
-
-# ==========================================================
-# ---- 10.4  Functional pathway modules ----
-# ==========================================================
-message("\n---- 10.4 Modules ----")
-
-if(!STEROID_READY){ message("  Skip 10.4: run 10.2b first.") } else {
-  
-  msl<-list()
-  for(mod in names(STEROID_MODULES)){
-    gi<-intersect(STEROID_MODULES[[mod]],rownames(hm_steroid))
-    if(length(gi)>=1) msl[[mod]]<-colMeans(hm_steroid[gi,,drop=FALSE],na.rm=TRUE)}
-  msm<-do.call(rbind,msl)
-  
-  mdf<-as.data.frame(t(msm)) %>% tibble::rownames_to_column("Sample") %>%
-    dplyr::left_join(pheno_a %>% dplyr::select(.sample_id,Group),by=c("Sample"=".sample_id"))
-  if("Cluster" %in% colnames(ann_col_10)){ck2<-ann_col_10$Cluster;names(ck2)<-rownames(ann_col_10);mdf$Cluster<-ck2[mdf$Sample]}
-  
-  ml<-mdf %>% tidyr::pivot_longer(cols=all_of(names(msl)),names_to="Module",values_to="Score") %>%
-    dplyr::mutate(Module=factor(Module,levels=names(STEROID_MODULES)))
-  
-  # T vs N
-  mtn<-ml %>% dplyr::group_by(Module) %>% dplyr::summarise(
-    delta=mean(Score[Group=="tumor"],na.rm=TRUE)-mean(Score[Group=="normal"],na.rm=TRUE),
-    wp=tryCatch(wilcox.test(Score[Group=="tumor"],Score[Group=="normal"])$p.value,error=function(e)NA_real_),
-    .groups="drop") %>% dplyr::mutate(ss=dplyr::case_when(wp<0.001~"***",wp<0.01~"**",wp<0.05~"*",wp<0.1~"+",TRUE~""))
-  print(ggplot(mtn,aes(x=delta,y=reorder(Module,delta),fill=Module))+geom_col(alpha=0.8)+
-          scale_fill_manual(values=module_cols,guide="none")+
-          geom_text(aes(label=ss),hjust=ifelse(mtn$delta>0,-0.3,1.3),size=4)+
-          geom_vline(xintercept=0)+theme_minimal()+
-          labs(title="Pathway modules: Tumor vs Normal",x="Score difference",y=""))
-  
-  # Per cluster
-  mt<-ml %>% dplyr::filter(Group=="tumor",!is.na(Cluster))
-  if(nrow(mt)>0){
-    kwm<-mt %>% dplyr::group_by(Module) %>% dplyr::summarise(
-      kp=tryCatch(kruskal.test(Score~Cluster)$p.value,error=function(e)NA_real_),.groups="drop") %>%
-      dplyr::mutate(lb=paste0(Module,"\n(KW p=",signif(kp,2),")"))
-    mt<-mt %>% dplyr::left_join(kwm %>% dplyr::select(Module,lb),by="Module") %>%
-      dplyr::mutate(lb=factor(lb,levels=kwm$lb))
-    print(ggplot(mt,aes(x=Cluster,y=Score,fill=Cluster))+geom_violin(alpha=0.4)+
-            geom_jitter(width=0.15,size=1.2,alpha=0.6)+facet_wrap(~lb,scales="free_y",ncol=3)+
-            scale_fill_manual(values=cluster_pal)+theme_minimal()+
-            labs(title="Module scores per cluster",x="",y="Score")+theme(legend.position="none"))}
-  
-  print(pheatmap(msm,scale="none",cluster_rows=TRUE,cluster_cols=TRUE,clustering_method="ward.D2",
-                 annotation_col=ann_col_10,annotation_colors=ann_colors_10,show_colnames=FALSE,fontsize_row=9,
-                 color=hc10,main="Pathway module scores per sample"))
-  write.csv(mdf,file.path(SEC10_DIR,"10.4_module_scores.csv"),row.names=FALSE)
-  
-} # end 10.4
-
-# ==========================================================
-# ---- 10.5  Protein ratios ----
-# ==========================================================
-message("\n---- 10.5 Ratios ----")
-
-if(!STEROID_READY){ message("  Skip 10.5: run 10.2b first.") } else {
-  
-  rl<-list()
-  for(rd2 in RATIO_DEFS){
-    ng2<-intersect(rd2$num,rownames(hm_steroid)); dg2<-intersect(rd2$den,rownames(hm_steroid))
-    if(length(ng2)==0||length(dg2)==0) next
-    nv<-if(length(ng2)==1) hm_steroid[ng2,] else colMeans(hm_steroid[ng2,,drop=FALSE],na.rm=TRUE)
-    dv<-if(length(dg2)==1) hm_steroid[dg2,] else colMeans(hm_steroid[dg2,,drop=FALSE],na.rm=TRUE)
-    rl[[rd2$name]]<-tibble::tibble(Sample=colnames(hm_steroid),Ratio=as.numeric(nv-dv),
-                                   Ratio_name=rd2$name,Biology=rd2$bio)}
-  
-  ratio_long<-dplyr::bind_rows(rl) %>%
-    dplyr::left_join(pheno_a %>% dplyr::select(.sample_id,Group),by=c("Sample"=".sample_id"))
-  if("Cluster" %in% colnames(ann_col_10)){ck3<-ann_col_10$Cluster;names(ck3)<-rownames(ann_col_10);ratio_long$Cluster<-ck3[ratio_long$Sample]}
-  
-  if(nrow(ratio_long)>0){
-    print(ggplot(ratio_long,aes(x=Group,y=Ratio,color=Group))+geom_violin(fill=NA,alpha=0.5)+
-            geom_jitter(width=0.12,size=1.5,alpha=0.6)+scale_color_manual(values=GROUP_COLORS_TN)+
-            facet_wrap(~Ratio_name,scales="free_y",ncol=3)+theme_minimal()+
-            labs(title="Protein ratios: T vs N",y="log2 ratio")+theme(legend.position="none"))
-    rt<-ratio_long %>% dplyr::filter(Group=="tumor",!is.na(Cluster))
-    if(nrow(rt)>0) print(ggplot(rt,aes(x=Cluster,y=Ratio,fill=Cluster))+geom_violin(alpha=0.4)+
-                           geom_jitter(width=0.15,size=1.3,alpha=0.6)+facet_wrap(~Ratio_name,scales="free_y",ncol=3)+
-                           scale_fill_manual(values=cluster_pal)+theme_minimal()+
-                           labs(title="Protein ratios per cluster",y="log2 ratio")+theme(legend.position="none"))}
-  write.csv(ratio_long,file.path(SEC10_DIR,"10.5_ratios.csv"),row.names=FALSE)
-  
-} # end 10.5
-
-# ==========================================================
-# ---- 10.6  CLUSTER-CENTRIC analyses ----
-# ==========================================================
-message("\n---- 10.6 Cluster-centric ----")
-
-if(!STEROID_READY){ message("  Skip 10.6: run 10.2b first.") } else {
-  
-  # Per-enzyme by cluster
-  slt<-steroid_long %>% dplyr::filter(Group=="tumor") %>%
-    dplyr::left_join(pheno_t %>% dplyr::select(.sample_id,Cluster_CCP,Dx3),by=c("Sample"=".sample_id")) %>%
-    dplyr::filter(!is.na(Cluster_CCP))
-  if(nrow(slt)>0){
-    kwg<-slt %>% dplyr::group_by(Gene,Category) %>%
-      dplyr::summarise(kp=tryCatch(kruskal.test(Expression~Cluster_CCP)$p.value,error=function(e)NA_real_),
-                       .groups="drop") %>% dplyr::mutate(kl=paste0(Gene,"\n(KW p=",signif(kp,2),")"),padj=p.adjust(kp,"BH")) %>%
-      dplyr::arrange(Category,kp)
-    write.csv(kwg,file.path(SEC10_DIR,"10.6_KW_per_gene.csv"),row.names=FALSE)
-    slt<-slt %>% dplyr::left_join(kwg %>% dplyr::select(Gene,kl),by="Gene") %>%
-      dplyr::mutate(kl=factor(kl,levels=kwg$kl))
-    nct<-5; nrt<-ceiling(dplyr::n_distinct(slt$Gene)/nct)
-    cep<-ggplot(slt,aes(x=Cluster_CCP,y=Expression,fill=Cluster_CCP))+
-      geom_violin(alpha=0.4,linewidth=0.3)+geom_jitter(aes(shape=Dx3),width=0.12,size=1.2,alpha=0.6)+
-      scale_fill_manual(values=cluster_pal)+
-      scale_shape_manual(values=c(ACA=16,ACX=17,ACC=15,Other=3),na.value=4)+
-      facet_wrap(~kl,scales="free_y",ncol=nct)+theme_minimal(base_size=9)+
-      labs(title="Steroid enzymes per cluster (shape=diagnosis)",x="",y="log2",fill="Cluster",shape="Dx")+
-      theme(legend.position="bottom",strip.text=element_text(size=7,face="bold"),
-            axis.text.x=element_text(size=7,angle=45,hjust=1))
-    print(cep); ggsave(file.path(SEC10_DIR,"10.6_per_enzyme_cluster.pdf"),cep,
-                       width=nct*3,height=nrt*2.8,limitsize=FALSE)}
-  
-  # Category scores per cluster
-  csp<-list(); for(cat in intersect(CATEGORY_LEVELS,unique(steroid_categories[steroid_categories!="Other"]))){
-    cg<-rownames(hm_steroid)[steroid_categories==cat]
-    if(length(cg)>=1) csp[[cat]]<-colMeans(hm_steroid[cg,,drop=FALSE],na.rm=TRUE)}
-  csm<-do.call(rbind,csp)
-  csdf<-as.data.frame(t(csm)) %>% tibble::rownames_to_column("Sample") %>%
-    dplyr::left_join(pheno_a %>% dplyr::select(.sample_id,Group),by=c("Sample"=".sample_id"))
-  if("Cluster" %in% colnames(ann_col_10)){ck4<-ann_col_10$Cluster;names(ck4)<-rownames(ann_col_10);csdf$Cluster<-ck4[csdf$Sample]}
-  csl<-csdf %>% tidyr::pivot_longer(cols=all_of(names(csp)),names_to="EC",values_to="Score") %>%
-    dplyr::filter(!is.na(Score)) %>% dplyr::mutate(EC=factor(EC,levels=CATEGORY_LEVELS))
-  if("Cluster" %in% colnames(csdf)){
-    cst<-csl %>% dplyr::filter(Group=="tumor",!is.na(Cluster))
-    if(nrow(cst)>0){
-      kwc<-cst %>% dplyr::group_by(EC) %>% dplyr::summarise(
-        kp=tryCatch(kruskal.test(Score~Cluster)$p.value,error=function(e)NA_real_),.groups="drop") %>%
-        dplyr::mutate(lb=paste0(EC,"\n(KW p=",signif(kp,2),")"))
-      cst<-cst %>% dplyr::left_join(kwc %>% dplyr::select(EC,lb),by="EC") %>%
-        dplyr::mutate(lb=factor(lb,levels=kwc$lb))
-      print(ggplot(cst,aes(x=Cluster,y=Score,fill=Cluster))+geom_violin(alpha=0.4)+
-              geom_jitter(width=0.15,size=1.3,alpha=0.6)+facet_wrap(~lb,scales="free_y",ncol=3)+
-              scale_fill_manual(values=cluster_pal)+theme_minimal()+
-              labs(title="Category scores per cluster",x="",y="Score (mean z)")+theme(legend.position="none"))}}
-  
-  # Heatmap (cluster-ordered, category-grouped with gaps)
-  ro<-order(factor(steroid_categories,levels=CATEGORY_LEVELS))
-  hmo<-hm_steroid[ro,,drop=FALSE]; aro<-ann_row_10[ro,,drop=FALSE]
-  co<-aro$Category; gaps<-which(co[-1]!=co[-length(co)])
-  lm10<-quantile(hmo,c(0.01,0.99),na.rm=TRUE); br10<-seq(lm10[1],lm10[2],length.out=101)
-  print(pheatmap(hmo,scale="none",cluster_rows=FALSE,cluster_cols=TRUE,clustering_method="ward.D2",
-                 annotation_col=ann_col_10,annotation_row=aro,annotation_colors=ann_colors_10,
-                 gaps_row=gaps,show_rownames=TRUE,show_colnames=FALSE,fontsize_row=8,breaks=br10,color=hc10,
-                 main="Steroid enzymes -- category-grouped, cluster-annotated"))
-  if(nrow(csm)>=2) print(pheatmap(csm,scale="none",cluster_rows=TRUE,cluster_cols=TRUE,clustering_method="ward.D2",
-                                  annotation_col=ann_col_10,annotation_colors=ann_colors_10,show_colnames=FALSE,fontsize_row=9,
-                                  color=hc10,main="Category composite scores (cluster-annotated)"))
-  
-  # Cluster-defining enzymes (limma one-vs-rest)
-  spids<-c(steroid_sel,unlist(liberal_sel)); spt<-spids[spids %in% rownames(expr_log2_t)]
-  if(length(spt)>=5&&exists("cluster_levels")&&length(cluster_levels)>=2){
-    est<-expr_log2_t[spt,,drop=FALSE]; sn<-names(spids)[match(spt,c(steroid_sel,unlist(liberal_sel)))]
-    if(all(!is.na(sn))) rownames(est)<-sn
-    dst<-model.matrix(~0+Cluster_CCP,data=pheno_t); colnames(dst)<-levels(pheno_t$Cluster_CCP)
-    fst<-eBayes(lmFit(est,dst),robust=ROBUST_EBAYES)
-    css<-sapply(cluster_levels,function(cl){ot<-setdiff(cluster_levels,cl);paste0(cl," - (",paste(ot,collapse=" + "),")/",length(ot))})
-    names(css)<-paste0(cluster_levels,"_vs_rest")
-    cms<-makeContrasts(contrasts=css,levels=dst)
-    fst2<-eBayes(contrasts.fit(fst,cms),robust=ROBUST_EBAYES)
-    csm_list<-list()
-    for(i in seq_along(cluster_levels)){cl<-cluster_levels[i]
-    tt<-topTable(fst2,coef=i,number=Inf,adjust="BH") %>% tibble::rownames_to_column("Gene") %>%
-      dplyr::mutate(Cluster=cl,Category=assign_steroid_category(Gene))
-    csm_list[[cl]]<-tt}
-    asm<-dplyr::bind_rows(csm_list)
-    write.csv(asm,file.path(SEC10_DIR,"10.6_cluster_defining_enzymes.csv"),row.names=FALSE)
-    # logFC heatmap
-    lfw<-asm %>% dplyr::select(Gene,Cluster,logFC) %>%
-      tidyr::pivot_wider(names_from=Cluster,values_from=logFC) %>% tibble::column_to_rownames("Gene")
-    ars<-data.frame(Category=assign_steroid_category(rownames(lfw)),row.names=rownames(lfw))
-    mx<-max(abs(lfw),na.rm=TRUE)
-    print(pheatmap(as.matrix(lfw),scale="none",cluster_rows=TRUE,cluster_cols=FALSE,clustering_method="ward.D2",
-                   annotation_row=ars,annotation_colors=list(Category=cat_cols),
-                   color=colorRampPalette(c("steelblue","white","firebrick"))(100),breaks=seq(-mx,mx,length.out=101),
-                   display_numbers=TRUE,number_format="%.2f",fontsize_number=7,fontsize_row=8,angle_col=45,
-                   main="Steroid enzymes: logFC per cluster (one-vs-rest)"))
-  }
-  write.csv(csdf,file.path(SEC10_DIR,"10.6_category_scores.csv"),row.names=FALSE)
-  
-} # end 10.6
-
-# ==========================================================
-# ---- 10.7  Pairwise post-hoc (Dunn) ----
-# ==========================================================
-message("\n---- 10.7 Dunn tests ----")
-
-if(!STEROID_READY){ message("  Skip 10.7: run 10.2b first.") } else {
-  
-  ste<-steroid_long %>% dplyr::filter(Group=="tumor") %>%
-    dplyr::left_join(pheno_t %>% dplyr::select(.sample_id,Cluster_CCP),by=c("Sample"=".sample_id")) %>%
-    dplyr::filter(!is.na(Cluster_CCP))
-  dunn_res<-list()
-  for(gene in unique(ste$Gene)){sub<-ste %>% dplyr::filter(Gene==gene)
-  if(dplyr::n_distinct(sub$Cluster_CCP)<2) next
-  dt<-tryCatch({
-    invisible(capture.output(
-      r<-dunn.test::dunn.test(sub$Expression,sub$Cluster_CCP,method="bh",list=TRUE)
-    ))
-    tibble::tibble(Gene=gene,Comparison=r$comparisons,Z=r$Z,P_adj=r$P.adjusted)
-  },error=function(e)NULL)
-  if(!is.null(dt)) dunn_res[[gene]]<-dt}
-  
-  if(length(dunn_res)==0){
-    dunn_all<-tibble::tibble(Gene=character(),Comparison=character(),Z=numeric(),
-                             P_adj=numeric(),Category=character())
-    message("  No valid Dunn test results.")
-  } else {
-    dunn_all<-dplyr::bind_rows(dunn_res) %>%
-      dplyr::mutate(Category=assign_steroid_category(Gene)) %>%
-      dplyr::arrange(P_adj)
-  }
-  write.csv(dunn_all,file.path(SEC10_DIR,"10.7_dunn_pairwise.csv"),row.names=FALSE)
-  
-  if(nrow(dunn_all)>0){
-    sm<-dunn_all %>% dplyr::mutate(v=-log10(pmax(P_adj,1e-10))*sign(Z)) %>%
-      dplyr::select(Gene,Comparison,v) %>% tidyr::pivot_wider(names_from=Comparison,values_from=v) %>%
-      tibble::column_to_rownames("Gene")
-    ard<-data.frame(Category=assign_steroid_category(rownames(sm)),row.names=rownames(sm))
-    print(pheatmap(as.matrix(sm),scale="none",cluster_cols=FALSE,clustering_method="ward.D2",
-                   annotation_row=ard,annotation_colors=list(Category=cat_cols),
-                   color=colorRampPalette(c("#2166AC","white","#B2182B"))(100),
-                   main="Pairwise comparisons: signed -log10(adj.P)",fontsize_row=7,fontsize_col=8))
-  }
-  
-} # end 10.7
-
-# ==========================================================
-# ---- 10.8  Steroid-only consensus clustering ----
-# ==========================================================
-message("\n---- 10.8 Steroid-only clustering ----")
-
-if(!STEROID_READY){ message("  Skip 10.8: run 10.2b first.") } else {
-  
-  zts<-hm_steroid[,tumor_cols_10,drop=FALSE]
-  if(ncol(zts)>=10){
-    CCPSD<-file.path(SEC10_DIR,"CCP_steroid"); dir.create(CCPSD,showWarnings=FALSE)
-    set.seed(42)
-    ccps<-ConsensusClusterPlus(as.matrix(zts),maxK=5,reps=500,pItem=0.8,pFeature=1,
-                               clusterAlg="hc",innerLinkage="ward.D2",finalLinkage="ward.D2",distance="euclidean",
-                               seed=42,plot=NULL,title=CCPSD)
-    for(k in 2:4){scl<-paste0("S",ccps[[k]]$consensusClass); names(scl)<-colnames(zts)
-    cdf<-tibble::tibble(Sample=colnames(zts),Steroid_cl=scl,
-                        Proteome_cl=as.character(pheno_t$Cluster_CCP[match(colnames(zts),pheno_t$.sample_id)]))
-    ct<-table(cdf$Steroid_cl,cdf$Proteome_cl)
-    fp<-tryCatch(fisher.test(ct,simulate.p.value=TRUE,B=5000)$p.value,error=function(e)NA_real_)
-    message("  k=",k," vs proteome: Fisher p=",signif(fp,3))
-    if(nrow(ct)>=2&&ncol(ct)>=2) print(mosaicplot(ct,color=TRUE,main=paste0("Steroid k=",k," vs proteome (p=",signif(fp,3),")")))
-    }
-    write.csv(cdf,file.path(SEC10_DIR,"10.8_steroid_vs_proteome_clusters.csv"),row.names=FALSE)
-  }
-  
-} # end 10.8
-
-# ==========================================================
-# ---- 10.9  LASSO discriminator ----
-# ==========================================================
-message("\n---- 10.9 LASSO ----")
-
-if(!STEROID_READY){ message("  Skip 10.9: run 10.2b first.") } else {
-  
-  if(requireNamespace("glmnet",quietly=TRUE)){
-    xtn<-t(hm_steroid); xtn[is.na(xtn)]<-0
-    ytn<-factor(pheno_a$Group[match(rownames(xtn),pheno_a$.sample_id)])
-    set.seed(42)
-    cvtn<-tryCatch(cv.glmnet(xtn,ytn,family="binomial",alpha=1,nfolds=10),error=function(e)NULL)
-    if(!is.null(cvtn)){
-      ctn<-as.matrix(coef(cvtn,s="lambda.1se"))[-1,,drop=FALSE]; stn<-ctn[ctn[,1]!=0,,drop=FALSE]
-      if(nrow(stn)>0){
-        sdf<-data.frame(Gene=rownames(stn),Coef=stn[,1]) %>%
-          dplyr::mutate(Category=assign_steroid_category(Gene)) %>% dplyr::arrange(desc(abs(Coef)))
-        write.csv(sdf,file.path(SEC10_DIR,"10.9_LASSO_TvN.csv"),row.names=FALSE)
-        print(ggplot(sdf,aes(x=Coef,y=reorder(Gene,Coef),fill=Category))+geom_col(alpha=0.8)+
-                scale_fill_manual(values=cat_cols)+theme_minimal()+
-                labs(title=paste0("LASSO T vs N: ",nrow(sdf)," enzymes"),x="Coefficient",y=""))
-        message("  T vs N: ",nrow(sdf)," selected")}}
-    # Multinomial for clusters
-    xcl<-t(hm_steroid[,pheno_t$.sample_id,drop=FALSE]); xcl[is.na(xcl)]<-0; ycl<-pheno_t$Cluster_CCP
-    if(length(levels(ycl))>=2&&nrow(xcl)>=15){
-      set.seed(42)
-      cvcl<-tryCatch(cv.glmnet(xcl,ycl,family="multinomial",alpha=0.5,nfolds=min(10,nrow(xcl))),error=function(e)NULL)
-      if(!is.null(cvcl)){
-        ccl<-coef(cvcl,s="lambda.1se")
-        sg<-unique(unlist(lapply(ccl,function(m){m2<-as.matrix(m)[-1,,drop=FALSE];rownames(m2)[m2[,1]!=0]})))
-        message("  Cluster LASSO: ",length(sg)," selected")
-        write.csv(data.frame(Gene=sg,Category=assign_steroid_category(sg)),
-                  file.path(SEC10_DIR,"10.9_LASSO_clusters.csv"),row.names=FALSE)}}
-  }
-  
-} # end 10.9
-
-# ==========================================================
-# ---- 10.10  UMAP ----
-# ==========================================================
-message("\n---- 10.10 UMAP ----")
-
-if(!STEROID_READY){ message("  Skip 10.10: run 10.2b first.") } else {
-  
-  set.seed(42); ui<-t(hm_steroid); ui[is.na(ui)]<-0
-  nn<-min(15,max(3,floor(nrow(ui)/3))); uc<-umap::umap.defaults; uc$n_neighbors<-nn
-  u10<-umap(ui,config=uc); udf<-as.data.frame(u10$layout); colnames(udf)<-c("UMAP1","UMAP2")
-  udf<-udf %>% tibble::rownames_to_column("Sample") %>%
-    dplyr::left_join(pheno_a %>% dplyr::select(.sample_id,Group),by=c("Sample"=".sample_id"))
-  if("Cluster" %in% colnames(ann_col_10)){ck5<-ann_col_10$Cluster;names(ck5)<-rownames(ann_col_10);udf$Cluster<-ck5[udf$Sample]}
-  if(COL_DIAGNOSIS %in% colnames(pheno_a)){
-    dxl<-pheno_a %>% dplyr::transmute(.sample_id,Dx=dplyr::case_when(Group=="normal"~"Normal",
-                                                                     as.character(.data[[COL_DIAGNOSIS]])=="1"~"ACC",as.character(.data[[COL_DIAGNOSIS]])=="2"~"ACA",
-                                                                     as.character(.data[[COL_DIAGNOSIS]])=="3"~"ACX",TRUE~"Other"))
-    udf<-udf %>% dplyr::left_join(dxl,by=c("Sample"=".sample_id"))}
-  # Merge module scores
-  if(exists("msm")&&nrow(msm)>=1) udf<-udf %>% dplyr::left_join(
-    as.data.frame(t(msm)) %>% tibble::rownames_to_column("Sample"),by="Sample")
-  write.csv(udf,file.path(SEC10_DIR,"10.10_UMAP.csv"),row.names=FALSE)
-  
-  print(ggplot(udf,aes(x=UMAP1,y=UMAP2,color=Cluster,shape=Group))+geom_point(size=3.5,alpha=0.85)+
-          scale_color_manual(values=ep10)+scale_shape_manual(values=c(normal=17,tumor=16))+theme_minimal()+
-          labs(title="UMAP steroid panel -- by cluster",color="Cluster",shape="Group"))
-  if("Dx" %in% colnames(udf)) print(ggplot(udf,aes(x=UMAP1,y=UMAP2,color=Cluster,shape=Dx))+
-                                      geom_point(size=3.5,alpha=0.85)+scale_color_manual(values=ep10)+
-                                      scale_shape_manual(values=c(Normal=17,ACC=15,ACA=16,ACX=18,Other=3),na.value=4)+theme_minimal()+
-                                      labs(title="UMAP -- cluster (color) + diagnosis (shape)"))
-  print(ggplot(udf,aes(x=UMAP1,y=UMAP2,color=Group))+geom_point(size=3,alpha=0.8)+
-          scale_color_manual(values=GROUP_COLORS_TN)+theme_minimal()+labs(title="UMAP -- T vs N"))
-  
-  # Module score overlays
-  if(exists("msl")&&length(msl)>=2){
-    cup<-list(); for(mod in names(msl)){if(!mod %in% colnames(udf)) next
-      cup[[mod]]<-ggplot(udf,aes(x=UMAP1,y=UMAP2,color=.data[[mod]]))+geom_point(size=2.5,alpha=0.8)+
-        scale_color_gradient2(low="steelblue",mid="grey90",high="firebrick",midpoint=0,name="Score")+
-        theme_minimal(base_size=9)+labs(title=mod)+theme(plot.title=element_text(size=10,face="bold"))}
-    if(length(cup)>=2){ncu<-min(3,length(cup)); gp<-gridExtra::arrangeGrob(grobs=cup,ncol=ncu,
-                                                                           top=grid::textGrob("UMAP -- module score overlays",gp=grid::gpar(fontsize=14,fontface="bold")))
-    print(grid::grid.draw(gp))}}
-  
-} # end 10.10
-
-# ==========================================================
-# ---- 10.11  Interaction network ----
-# ==========================================================
-message("\n---- 10.11 Network ----")
-
-if(!STEROID_READY){ message("  Skip 10.11: run 10.2b first.") } else {
-  
-  cor10<-cor(t(hm_steroid[,tumor_cols_10,drop=FALSE]),method="spearman",use="pairwise.complete.obs")
-  dg10<-rownames(hm_steroid); COR_THR<-0.4
-  cei<-which(upper.tri(cor10)&abs(cor10)>=COR_THR,arr.ind=TRUE)
-  cedf<-if(nrow(cei)>0) tibble::tibble(from=rownames(cor10)[cei[,1]],to=rownames(cor10)[cei[,2]],
-                                       rho=cor10[cei],type="co-expression") else tibble::tibble(from=character(),to=character(),rho=numeric(),type=character())
-  ke<-known_interactions %>% dplyr::filter(from %in% dg10,to %in% dg10)
-  kedf<-ke %>% dplyr::mutate(rho=NA_real_,type="known pathway") %>% dplyr::select(from,to,rho,type)
-  for(i in seq_len(nrow(kedf))){f<-kedf$from[i];t<-kedf$to[i]
-  if(f %in% rownames(cor10)&&t %in% colnames(cor10)) kedf$rho[i]<-cor10[f,t]}
-  cedf<-cedf %>% dplyr::anti_join(kedf,by=c("from","to")) %>% dplyr::anti_join(kedf,by=c("from"="to","to"="from"))
-  all_e<-dplyr::bind_rows(cedf,kedf) %>% dplyr::filter(!is.na(from),!is.na(to)) %>%
-    dplyr::mutate(cat_from=assign_steroid_category(from),cat_to=assign_steroid_category(to))
-  
-  g10<-igraph::graph_from_data_frame(all_e %>% dplyr::select(from,to),FALSE,data.frame(name=dg10))
-  nc10<-assign_steroid_category(igraph::V(g10)$name); igraph::V(g10)$color<-cat_cols[nc10]
-  tmz<-rowMeans(hm_steroid[,tumor_cols_10,drop=FALSE],na.rm=TRUE)
-  nsz<-abs(tmz[igraph::V(g10)$name]); nsz[is.na(nsz)]<-0
-  igraph::V(g10)$size<-8+17*(nsz-min(nsz))/max(1e-6,max(nsz)-min(nsz))
-  igraph::V(g10)$label<-igraph::V(g10)$name; igraph::V(g10)$label.cex<-0.7
-  er10<-all_e$rho; et10<-all_e$type
-  igraph::E(g10)$color<-dplyr::case_when(!is.na(er10)&er10>0~adjustcolor("firebrick",0.6),
-                                         !is.na(er10)&er10<0~adjustcolor("steelblue",0.6),TRUE~adjustcolor("grey50",0.4))
-  ew10<-abs(er10); ew10[is.na(ew10)]<-0.3; igraph::E(g10)$width<-0.5+3*ew10
-  igraph::E(g10)$lty<-ifelse(et10=="known pathway",2,1)
-  set.seed(42); ly10<-igraph::layout_with_fr(g10)
-  print(plot(g10,layout=ly10,vertex.size=igraph::V(g10)$size,edge.curved=0.15,main="Steroid enzyme network"))
-  
-  # ggplot version
-  ld10<-data.frame(Gene=igraph::V(g10)$name,x=ly10[,1],y=ly10[,2],Category=nc10,MeanZ=tmz[igraph::V(g10)$name])
-  el10<-all_e %>% dplyr::left_join(ld10 %>% dplyr::select(Gene,x,y),by=c("from"="Gene")) %>%
-    dplyr::rename(xf=x,yf=y) %>% dplyr::left_join(ld10 %>% dplyr::select(Gene,x,y),by=c("to"="Gene")) %>%
-    dplyr::rename(xt=x,yt=y) %>% dplyr::mutate(ec=dplyr::case_when(!is.na(rho)&rho>0~"Pos",!is.na(rho)&rho<0~"Neg",TRUE~"?"))
-  print(ggplot()+geom_segment(data=el10,aes(x=xf,y=yf,xend=xt,yend=yt,color=ec,linewidth=abs(rho),linetype=type),alpha=0.5)+
-          scale_color_manual(values=c(Pos="firebrick",Neg="steelblue","?"="grey60"))+
-          scale_linewidth_continuous(range=c(0.3,2),guide="none")+
-          scale_linetype_manual(values=c("co-expression"="solid","known pathway"="dashed"))+
-          ggnewscale::new_scale_color()+
-          geom_point(data=ld10,aes(x=x,y=y,color=Category,size=abs(MeanZ)),alpha=0.9)+
-          scale_color_manual(values=cat_cols)+scale_size_continuous(range=c(3,10))+
-          ggrepel::geom_text_repel(data=ld10,aes(x=x,y=y,label=Gene),size=3,fontface="bold",max.overlaps=30)+
-          theme_void()+labs(title="Steroid enzyme interaction network"))
-  
-  # Correlation heatmap
-  print(pheatmap(cor10,clustering_method="ward.D2",
-                 color=colorRampPalette(c("steelblue","white","firebrick"))(100),breaks=seq(-1,1,length.out=101),
-                 display_numbers=TRUE,number_format="%.2f",fontsize_number=6,fontsize_row=8,fontsize_col=8,
-                 annotation_row=ann_row_10,annotation_col=ann_row_10,annotation_colors=list(Category=cat_cols),
-                 main="Correlation matrix (Spearman, tumor)"))
-  write.csv(all_e,file.path(SEC10_DIR,"10.11_edges.csv"),row.names=FALSE)
-  write.csv(as.data.frame(cor10),file.path(SEC10_DIR,"10.11_correlation_matrix.csv"),row.names=TRUE)
-  
-} # end 10.11
-
-# ==========================================================
-# ---- 10.12  Rewiring analysis ----
-# ==========================================================
-message("\n---- 10.12 Rewiring ----")
-
-if(!STEROID_READY){ message("  Skip 10.12: run 10.2b first.") } else {
-  
-  nN<-length(normal_cols_10); nT<-length(tumor_cols_10)
-  if(nN>=5&&nT>=5){
-    corN<-cor(t(hm_steroid[,normal_cols_10,drop=FALSE]),method="spearman",use="pairwise.complete.obs")
-    corT<-cor(t(hm_steroid[,tumor_cols_10,drop=FALSE]),method="spearman",use="pairwise.complete.obs")
-    en<-rownames(hm_steroid); ne<-length(en)
-    rwl<-list(); idx<-0
-    for(i in seq_len(ne-1)) for(j in (i+1):ne){idx<-idx+1
-    rn<-corN[en[i],en[j]]; rt<-corT[en[i],en[j]]; dr<-rt-rn
-    pf<-fisher_z_test(rn,rt,nN,nT)
-    rwl[[idx]]<-tibble::tibble(Gene1=en[i],Gene2=en[j],
-                               Cat1=assign_steroid_category(en[i]),Cat2=assign_steroid_category(en[j]),
-                               rho_N=round(rn,3),rho_T=round(rt,3),Delta_rho=round(dr,3),P_fisher=pf)}
-    rwdf<-dplyr::bind_rows(rwl) %>% dplyr::mutate(P_adj=p.adjust(P_fisher,"BH"),
-                                                  Rewire=dplyr::case_when(P_adj>=0.1~"Maintained",
-                                                                          P_adj<0.1&abs(rho_N)<0.3&abs(rho_T)>=0.3~"Gained",
-                                                                          P_adj<0.1&abs(rho_N)>=0.3&abs(rho_T)<0.3~"Lost",
-                                                                          P_adj<0.1&sign(rho_N)!=sign(rho_T)~"Reversed",P_adj<0.1~"Changed",TRUE~"Maintained")) %>%
-      dplyr::arrange(P_adj)
-    write.csv(rwdf,file.path(SEC10_DIR,"10.12_rewiring_TvN.csv"),row.names=FALSE)
-    message("Rewiring (FDR<0.1): "); print(table(rwdf$Rewire))
-    
-    # Delta-rho heatmap
-    drm<-corT-corN; mx<-max(abs(drm),na.rm=TRUE)
-    arw<-data.frame(Category=factor(assign_steroid_category(rownames(drm)),levels=CATEGORY_LEVELS),row.names=rownames(drm))
-    print(pheatmap(drm,clustering_method="ward.D2",
-                   color=colorRampPalette(c("#2166AC","#67A9CF","white","#EF8A62","#B2182B"))(100),
-                   breaks=seq(-mx,mx,length.out=101),display_numbers=TRUE,number_format="%.2f",
-                   fontsize_number=5.5,fontsize_row=8,fontsize_col=8,
-                   annotation_row=arw,annotation_col=arw,annotation_colors=list(Category=cat_cols),
-                   main="Re-wiring: Delta-rho (Tumor minus Normal)"))
-    print(pheatmap(corN,clustering_method="ward.D2",color=colorRampPalette(c("steelblue","white","firebrick"))(100),
-                   breaks=seq(-1,1,length.out=101),display_numbers=TRUE,number_format="%.2f",fontsize_number=5.5,
-                   annotation_row=arw,annotation_col=arw,annotation_colors=list(Category=cat_cols),
-                   main="Correlation: NORMAL",fontsize_row=8,fontsize_col=8))
-    print(pheatmap(corT,clustering_method="ward.D2",color=colorRampPalette(c("steelblue","white","firebrick"))(100),
-                   breaks=seq(-1,1,length.out=101),display_numbers=TRUE,number_format="%.2f",fontsize_number=5.5,
-                   annotation_row=arw,annotation_col=arw,annotation_colors=list(Category=cat_cols),
-                   main="Correlation: TUMOR",fontsize_row=8,fontsize_col=8))
-    
-    # Side-by-side Normal vs Tumor networks (requires ly10 from 10.11)
-    if(!exists("ly10")) { message("  Side-by-side network requires 10.11 -- skipped.") } else {
-      build_el<-function(cm,gn,ly,cond,thr=0.3){el<-list();idx<-0
-      for(i in seq_len(length(gn)-1)) for(j in (i+1):length(gn)){
-        r<-cm[gn[i],gn[j]]; if(is.finite(r)&&abs(r)>=thr){idx<-idx+1
-        el[[idx]]<-data.frame(from=gn[i],to=gn[j],rho=r,Cond=cond,stringsAsFactors=FALSE)}}
-      if(length(el)==0) return(data.frame())
-      dplyr::bind_rows(el) %>% dplyr::left_join(data.frame(Gene=gn,x=ly[,1],y=ly[,2]),by=c("from"="Gene")) %>%
-        dplyr::rename(xf=x,yf=y) %>% dplyr::left_join(data.frame(Gene=gn,x=ly[,1],y=ly[,2]),by=c("to"="Gene")) %>%
-        dplyr::rename(xt=x,yt=y) %>% dplyr::mutate(cd=ifelse(rho>0,"Pos","Neg"))}
-      ndf<-data.frame(Gene=en,x=ly10[,1],y=ly10[,2],Category=assign_steroid_category(en))
-      elN<-build_el(corN,en,ly10,"Normal"); elT<-build_el(corT,en,ly10,"Tumor")
-      elB<-dplyr::bind_rows(elN,elT) %>% dplyr::mutate(Cond=factor(Cond,c("Normal","Tumor")))
-      ndfB<-dplyr::bind_rows(ndf %>% dplyr::mutate(Cond="Normal"),ndf %>% dplyr::mutate(Cond="Tumor")) %>%
-        dplyr::mutate(Cond=factor(Cond,c("Normal","Tumor")))
-      if(nrow(elB)>0) print(ggplot()+
-                              geom_segment(data=elB,aes(x=xf,y=yf,xend=xt,yend=yt,color=cd,linewidth=abs(rho)),alpha=0.5)+
-                              scale_color_manual(values=c(Pos="firebrick",Neg="steelblue"))+
-                              scale_linewidth_continuous(range=c(0.3,2),guide="none")+ggnewscale::new_scale_color()+
-                              geom_point(data=ndfB,aes(x=x,y=y,color=Category),size=5,alpha=0.9)+
-                              scale_color_manual(values=cat_cols)+
-                              ggrepel::geom_text_repel(data=ndfB,aes(x=x,y=y,label=Gene),size=2.5,fontface="bold",max.overlaps=25)+
-                              facet_wrap(~Cond)+theme_void(base_size=10)+
-                              labs(title="Co-expression: Normal vs Tumor (same layout)")+
-                              theme(strip.text=element_text(size=14,face="bold"),legend.position="bottom"))
-    } # end ly10 guard
-    
-    # Cluster-specific Delta-rho heatmaps
-    if(exists("cluster_levels")&&length(cluster_levels)>=2){
-      ccl<-list()
-      for(cl in cluster_levels){cs<-intersect(colnames(hm_steroid),pheno_t$.sample_id[pheno_t$Cluster_CCP==cl])
-      if(length(cs)>=5) ccl[[cl]]<-cor(t(hm_steroid[,cs,drop=FALSE]),method="spearman",use="pairwise.complete.obs")}
-      for(cl in names(ccl)){dcl<-ccl[[cl]]-corN; mxc<-max(abs(dcl),na.rm=TRUE)
-      print(pheatmap(dcl,clustering_method="ward.D2",
-                     color=colorRampPalette(c("#2166AC","#67A9CF","white","#EF8A62","#B2182B"))(100),
-                     breaks=seq(-mxc,mxc,length.out=101),display_numbers=TRUE,number_format="%.2f",
-                     fontsize_number=5.5,fontsize_row=8,fontsize_col=8,
-                     annotation_row=arw,annotation_col=arw,annotation_colors=list(Category=cat_cols),
-                     main=paste0("Re-wiring: ",cl," vs Normal")))}}
-      
-      # Top rewired pairs dot plot
-      trw<-rwdf %>% dplyr::filter(Rewire!="Maintained") %>% dplyr::mutate(pl=paste0(Gene1," -- ",Gene2)) %>%
-        dplyr::arrange(P_adj) %>% dplyr::slice_head(n=30)
-      if(nrow(trw)>0){
-        trl<-trw %>% tidyr::pivot_longer(cols=c(rho_N,rho_T),names_to="Cond",values_to="rho") %>%
-          dplyr::mutate(Cond=gsub("rho_","",Cond),Cond=factor(Cond,c("N","T")))
-        print(ggplot(trl,aes(x=rho,y=reorder(pl,abs(trw$Delta_rho[match(pl,trw$pl)])),color=Cond))+
-                geom_line(aes(group=pl),color="grey70",linewidth=0.4)+geom_point(size=3,alpha=0.85)+
-                scale_color_manual(values=c(N="steelblue",T="firebrick"))+
-                geom_vline(xintercept=0,linetype="dashed")+theme_minimal()+
-                labs(title="Top rewired enzyme pairs",x="Spearman rho",y="")+
-                theme(axis.text.y=element_text(size=7,face="bold"),legend.position="top"))}
-      
-      # Category-level rewiring summary
-      crw<-rwdf %>% dplyr::mutate(cp=paste0(pmin(Cat1,Cat2)," -- ",pmax(Cat1,Cat2)),intra=(Cat1==Cat2)) %>%
-        dplyr::group_by(cp,intra) %>% dplyr::summarise(np=dplyr::n(),nr=sum(Rewire!="Maintained"),
-                                                       pct=round(100*nr/np,1),md=round(mean(Delta_rho),3),.groups="drop") %>% dplyr::arrange(desc(pct))
-      write.csv(crw,file.path(SEC10_DIR,"10.12_category_rewiring.csv"),row.names=FALSE)
-      if(nrow(crw)>0) print(ggplot(crw,aes(x=pct,y=reorder(cp,pct),fill=intra))+geom_col(alpha=0.8)+
-                              geom_text(aes(label=paste0(nr,"/",np)),hjust=-0.1,size=3)+
-                              scale_fill_manual(values=c("TRUE"="darkorange","FALSE"="steelblue"),
-                                                labels=c("TRUE"="Within","FALSE"="Between"))+theme_minimal()+
-                              labs(title="% rewired per category pair",x="% rewired (FDR<0.1)",y="")+
-                              theme(axis.text.y=element_text(size=7)))
-  } else message("Too few samples for rewiring analysis.")
-  
-} # end 10.12
-
-# ==========================================================
-# ---- 10.13  Broader enrichment: steroid-active vs -poor ----
-# ==========================================================
-message("\n---- 10.13 Broader enrichment ----")
-
-if(!STEROID_READY){ message("  Skip 10.13: run 10.2b first.") } else {
-  
-  sc<-colMeans(hm_steroid[,pheno_t$.sample_id,drop=FALSE],na.rm=TRUE); msc<-median(sc)
-  pheno_t$Steroid_act<-factor(ifelse(sc[pheno_t$.sample_id]>msc,"Active","Poor"),c("Poor","Active"))
-  message("Active: ",sum(pheno_t$Steroid_act=="Active")," | Poor: ",sum(pheno_t$Steroid_act=="Poor"))
-  
-  dsa<-model.matrix(~0+Steroid_act,data=pheno_t); colnames(dsa)<-levels(pheno_t$Steroid_act)
-  fsa<-eBayes(contrasts.fit(lmFit(expr_log2_t,dsa),makeContrasts(Active-Poor,levels=dsa)),robust=ROBUST_EBAYES)
-  ttsa<-topTable(fsa,number=Inf,adjust="BH") %>% tibble::rownames_to_column("ProteinID") %>%
-    dplyr::left_join(protein_annot_filt,by="ProteinID")
-  write.csv(ttsa,file.path(SEC10_DIR,"10.13_active_vs_poor_DE.csv"),row.names=FALSE)
-  
-  glsa<-ttsa$t; names(glsa)<-ttsa$SYMBOL; glsa<-glsa[!is.na(names(glsa))&names(glsa)!=""]
-  glsa<-glsa[order(abs(glsa),decreasing=TRUE)]; glsa<-glsa[!duplicated(names(glsa))]; glsa<-sort(glsa,decreasing=TRUE)
-  ht<-msigdbr(species="Homo sapiens",category="H") %>% dplyr::select(gs_name,gene_symbol)
-  gsea_sa<-tryCatch(clusterProfiler::GSEA(glsa,TERM2GENE=ht,pAdjustMethod="BH",
-                                          minGSSize=10,maxGSSize=500,verbose=FALSE),error=function(e)NULL)
-  if(!is.null(gsea_sa)&&nrow(as.data.frame(gsea_sa))>0){
-    write.csv(as.data.frame(gsea_sa),file.path(SEC10_DIR,"10.13_GSEA_Hallmark.csv"),row.names=FALSE)
-    print(dotplot(gsea_sa,showCategory=20,split=".sign")+facet_grid(~.sign)+
-            ggtitle("Hallmark: steroid-active vs steroid-poor"))}
-  ct_sa<-table(pheno_t$Steroid_act,pheno_t$Cluster_CCP); print(ct_sa)
-  print(mosaicplot(ct_sa,color=TRUE,main="Steroid activity vs proteome clusters"))
-  
-} # end 10.13
-
-# ==========================================================
-# ---- 10.14  Clinical correlations ----
-# ==========================================================
-message("\n---- 10.14 Clinical ----")
-
-if(!STEROID_READY){ message("  Skip 10.14: run 10.2b first.") } else {
-  
-  KP<-c("STAR","CYP17A1","CYP11B1","SULT2A1","AKR1C3","CYB5A","FDX1","POR","HSD3B1","HSD3B2")
-  
-  # Build clinical df from hm_steroid directly (no dependency on 10.4 mdf)
-  cdf<-data.frame(Sample=tumor_cols_10, stringsAsFactors=FALSE) %>%
-    dplyr::left_join(pheno_a %>% dplyr::select(.sample_id,Group),by=c("Sample"=".sample_id"))
-  if(exists("pheno_t")&&"Cluster_CCP" %in% colnames(pheno_t)){
-    cdf$Cluster<-as.character(pheno_t$Cluster_CCP[match(cdf$Sample,pheno_t$.sample_id)])}
-  
-  # Add module scores if 10.4 was run
-  if(exists("msl")&&length(msl)>=1){
-    for(mod in names(msl)) cdf[[mod]]<-as.numeric(msl[[mod]][cdf$Sample])
-  }
-  
-  for(g in intersect(KP,rownames(hm_steroid))) cdf[[g]]<-as.numeric(hm_steroid[g,cdf$Sample])
-  for(cv in intersect(c("Ki67_index","Tumor_volume","COG_stadium","OS_days","Death",
-                        "Vascular_invasion","Necroses","Age_at_diagnosis"),colnames(pheno_t)))
-    cdf[[cv]]<-pheno_t[[cv]][match(cdf$Sample,pheno_t$.sample_id)]
-  cdf$OS_mo<-as.numeric(as.character(cdf$OS_days))/30.44; cdf$Death_n<-as.numeric(as.character(cdf$Death))
-  write.csv(cdf,file.path(SEC10_DIR,"10.14_clinical_steroid.csv"),row.names=FALSE)
-  
-  # Survival features: module names (if available) + key proteins
-  sf<-intersect(KP,colnames(cdf))
-  if(exists("msl")) sf<-c(names(msl),sf)
-  sv<-cdf %>% dplyr::filter(is.finite(OS_mo),OS_mo>0,is.finite(Death_n))
-  if(nrow(sv)>=10){
-    sres<-list()
-    for(ft in sf){if(!ft %in% colnames(sv)) next; vals<-as.numeric(sv[[ft]])
-    if(sum(is.finite(vals))<10) next
-    sv$risk<-ifelse(vals>median(vals,na.rm=TRUE),"High","Low")
-    so<-Surv(sv$OS_mo,sv$Death_n)
-    lr<-tryCatch(survdiff(so~risk,data=sv),error=function(e)NULL)
-    if(!is.null(lr)){lp<-1-pchisq(lr$chisq,1); sres[[ft]]<-tibble::tibble(Feature=ft,LogRank_p=lp)
-    if(lp<0.2){km<-survfit(so~risk,data=sv)
-    print(ggsurvplot(km,data=sv,pval=TRUE,risk.table=TRUE,palette=c("firebrick","steelblue"),
-                     title=paste0("OS by ",ft),xlab="Months",ggtheme=theme_minimal()))}}}
-    srdf<-dplyr::bind_rows(sres) %>% dplyr::arrange(LogRank_p)
-    write.csv(srdf,file.path(SEC10_DIR,"10.14_survival.csv"),row.names=FALSE)
-    message("Survival p<0.05: ",sum(srdf$LogRank_p<0.05,na.rm=TRUE))}
-  
-} # end 10.14
-
-# ==========================================================
-# ---- 10.15  Differentiation state ----
-# ==========================================================
-message("\n---- 10.15 Differentiation ----")
-
-if(!STEROID_READY){ message("  Skip 10.15: run 10.2b first.") } else {
-  
-  DSIG<-list(ZG=c("CYP11B2","DAB2","VSNL1","WNT4","AGTR1"),
-             ZF=c("CYP11B1","CYP21A2","MC2R","MRAP","LEF1","HSD3B2"),
-             ZR=c("CYB5A","SULT2A1","AKR1C3","SLC27A2","TSPAN12"),
-             Fetal=c("IGF2","DLK1","CYP17A1","CYB5A","SULT2A1","FRZB"),
-             Mature=c("HSD3B2","CYP11B1","CYP11B2","CYP21A2","MC2R","STAR","CYP11A1"))
-  dscore<-list()
-  for(sig in names(DSIG)){dg<-intersect(DSIG[[sig]],rownames(z_score_normalized_data))
-  sel<-pick_best_row_per_symbol(dg,z_score_normalized_data,protein_annot_filt)
-  if(length(sel)>=2){dscore[[sig]]<-colMeans(z_score_normalized_data[sel,,drop=FALSE],na.rm=TRUE)
-  message("  ",sig,": ",length(sel)," markers")}}
-  if(length(dscore)>=2){
-    dm<-do.call(rbind,dscore)
-    ddf<-as.data.frame(t(dm)) %>% tibble::rownames_to_column("Sample") %>%
-      dplyr::left_join(pheno_a %>% dplyr::select(.sample_id,Group),by=c("Sample"=".sample_id"))
-    if("Cluster" %in% colnames(ann_col_10)){ckd<-ann_col_10$Cluster;names(ckd)<-rownames(ann_col_10);ddf$Cluster<-ckd[ddf$Sample]}
-    write.csv(ddf,file.path(SEC10_DIR,"10.15_differentiation.csv"),row.names=FALSE)
-    
-    adf<-data.frame(row.names=colnames(dm)); adf$Group<-pheno_a$Group[match(rownames(adf),pheno_a$.sample_id)]
-    if("Cluster" %in% colnames(ann_col_10)){ckd2<-ann_col_10$Cluster;names(ckd2)<-rownames(ann_col_10);adf$Cluster<-ckd2[rownames(adf)]}
-    adc<-list(Group=GROUP_COLORS_TN)
-    if("Cluster" %in% colnames(adf)) adc$Cluster<-c(cluster_pal,Normal="grey80")[intersect(names(c(cluster_pal,Normal="grey80")),unique(adf$Cluster))]
-    print(pheatmap(dm,scale="none",clustering_method="ward.D2",annotation_col=adf,annotation_colors=adc,
-                   show_colnames=FALSE,fontsize_row=10,color=hc10,main="Differentiation signatures per sample"))
-    dl<-ddf %>% tidyr::pivot_longer(cols=all_of(names(dscore)),names_to="Sig",values_to="Score")
-    dt<-dl %>% dplyr::filter(Group=="tumor",!is.na(Cluster))
-    if(nrow(dt)>0) print(ggplot(dt,aes(x=Cluster,y=Score,fill=Cluster))+geom_violin(alpha=0.4)+
-                           geom_jitter(width=0.15,size=1.3,alpha=0.6)+facet_wrap(~Sig,scales="free_y",ncol=3)+
-                           scale_fill_manual(values=cluster_pal)+theme_minimal()+
-                           labs(title="Differentiation signatures per cluster",y="Score")+theme(legend.position="none"))}
-  
-} # end 10.15
-
-# ==========================================================
-# ---- 10.16  Outlier analysis ----
-# ==========================================================
-message("\n---- 10.16 Outliers ----")
-
-if(!STEROID_READY){ message("  Skip 10.16: run 10.2b first.") } else {
-  
-  of<-intersect(c("SULT2A1","STAR","CYP17A1","CYP11B1","CYP11B2","HSD3B2","HSD3B1","FDX1","CYB5A","POR"),rownames(hm_steroid))
-  tio<-tumor_cols_10; ol<-list()
-  for(gene in of){vals<-as.numeric(hm_steroid[gene,tio])
-  q1<-quantile(vals,0.25,na.rm=TRUE); q3<-quantile(vals,0.75,na.rm=TRUE); iq<-q3-q1
-  hi<-vals>q3+1.5*iq; lo<-vals<q1-1.5*iq
-  if(any(hi)|any(lo)) ol[[gene]]<-tibble::tibble(Gene=gene,Sample=tio[hi|lo],
-                                                 Z=vals[hi|lo],Dir=ifelse(vals[hi|lo]>median(vals,na.rm=TRUE),"High","Low"),
-                                                 Cluster=as.character(pheno_t$Cluster_CCP[match(tio[hi|lo],pheno_t$.sample_id)]))}
-  odf<-dplyr::bind_rows(ol)
-  write.csv(odf,file.path(SEC10_DIR,"10.16_outliers.csv"),row.names=FALSE)
-  if(nrow(odf)>0){
-    message("Outlier tumors: ",dplyr::n_distinct(odf$Sample)," unique across ",dplyr::n_distinct(odf$Gene)," genes")
-    ofr<-odf %>% dplyr::count(Sample,Cluster,sort=TRUE)
-    print(ggplot(ofr,aes(x=reorder(Sample,n),y=n,fill=Cluster))+geom_col(alpha=0.8)+coord_flip()+
-            scale_fill_manual(values=cluster_pal)+theme_minimal()+
-            labs(title="Outlier frequency per tumor",x="",y="# outlier genes"))}
-  
-} # end 10.16
-
-# ==========================================================
-# ---- 10.17  Proteome-metabolome concordance ----
-# ==========================================================
-message("\n---- 10.17 Concordance ----")
-
-if(!STEROID_READY){ message("  Skip 10.17: run 10.2b first.") } else {
-  
-  conc<-tibble::tribble(~Step,~Enzymes,~Proteome,~Metabolome,~Interpretation,
-                        "Cholesterol supply","HMGCR, LDLR, SCARB1, NPC1","To be determined","Substrate availability","De novo vs uptake balance in tumors",
-                        "Cholesterol import","STAR, TSPO, VDAC1","STAR increased","Substrate maintained","Entry preserved despite downstream loss",
-                        "Side-chain cleavage","CYP11A1","Decreased","Reduced pregnenolone expected","Impaired first committed step",
-                        "3b-HSD axis","HSD3B1 down, HSD3B2 up","Isoform switch","Urinary 3b-HSD reduced","Adrenal isoform retained, peripheral lost",
-                        "17-hydroxylase/lyase","CYP17A1, CYB5A","Cluster-variable","Urinary activity variable","CYB5A may maintain lyase selectively",
-                        "21-hydroxylation","CYP21A2","To be determined","DOC pathway","Required for both cortisol and aldosterone",
-                        "11-hydroxylation","CYP11B1","Decreased","THS elevated","Impaired cortisol completion",
-                        "Mineralocorticoid","CYP11B2","Decreased","Reduced aldo pathway","Loss of ZG differentiation",
-                        "Electron (microsomal)","POR","Decreased","Broad CYP impairment","Microsomal steroidogenesis compromised",
-                        "Electron (mito)","FDX1, FDXR, G6PD","FDX1 increased","Selective mito support","FDX1/POR shift: mito over microsomal",
-                        "Sulfation","SULT2A1, SULT1E1, PAPSS2","SULT2A1/PAPSS2 decreased","Not resolved (hydrolyzed GC-MS)","Reduced conjugation capacity",
-                        "Glucuronidation","UGT2B7/15/17","To be determined","Phase II metabolism","Alternative conjugation pathway status",
-                        "AKR metabolism","AKR1C1-4, AKR1D1, CBR1","Cluster-variable","Androgen/bile acid balance","5b vs 5a reduction routing",
-                        "Estrogen pathway","CYP19A1, CYP1A1, CYP1B1","To be determined","Estrogen metabolites","Catechol estrogen formation capacity",
-                        "Steroidogenic regulation","NR5A1, NR0B1, MC2R, MRAP","To be determined","ACTH responsiveness","SF-1/DAX1 balance drives program",
-                        "Steroid transport","ABCB1, ABCC1, SLCO2B1","To be determined","Steroid clearance","Export vs retention of active steroids",
-                        "Oxysterol crossover","CYP7B1, CYP27A1","To be determined","Alternative metabolites","Non-classical steroid routes")
-  write.csv(conc,file.path(SEC10_DIR,"10.17_concordance.csv"),row.names=FALSE)
-  
-  message("\nProteome-Metabolome Concordance Framework (",nrow(conc)," pathway steps):")
-  print(as.data.frame(conc %>% dplyr::select(Step,Enzymes,Proteome,Interpretation)))
-  
-  message("\nKey: tumors preserve steroidogenic entry but lose terminal differentiation")
-  
-} # end 10.17
-
-
-
-# ==========================================================
-# ---- 10.18  Summary ----
-# ==========================================================
-message("\n",strrep("=",60))
-message("Section 10 complete")
-message(strrep("=",60))
-message("Output: ",SEC10_DIR)
-message("\n  10.1   Detection table")
-message("  10.2   Tumor vs Normal (violin, volcano, lollipop, category)")
-message("  10.3   Steroid-only PCA + loadings")
-message("  10.4   Functional pathway modules (T vs N + per cluster)")
-message("  10.5   Protein ratios (pseudo-enzyme activity)")
-message("  10.6   Cluster-centric (per-enzyme, category, heatmap, limma)")
-message("  10.7   Pairwise post-hoc (Dunn)")
-message("  10.8   Steroid-only consensus clustering")
-message("  10.9   LASSO discriminator (T vs N + clusters)")
-message("  10.10  UMAP + module overlays")
-message("  10.11  Interaction network + correlation matrix")
-message("  10.12  Re-wiring (Delta-rho, Normal vs Tumor/cluster)")
-message("  10.13  Broader enrichment (steroid-active vs -poor)")
-message("  10.14  Clinical & survival correlations")
-message("  10.15  Differentiation state scoring")
-message("  10.16  Outlier analysis")
-message("  10.17  Proteome-metabolome concordance")
