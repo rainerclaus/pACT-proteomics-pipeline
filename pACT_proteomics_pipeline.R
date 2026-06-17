@@ -12470,8 +12470,15 @@ ENDO_AXES <- list(
   )
 )
 
-# --- DERIVED RATIOS (key predictive features) ---
+# --- DERIVED RATIOS (SECONDARY / EXPLORATORY features) ---
 # These ratios capture the BALANCE between competing steroidogenic routes.
+#
+# CAVEAT (expert review, SAW 2026): protein ratios yield only RELATIVE statements
+# and are difficult to interpret biologically ("nur Relativaussagen, kaum zu
+# interpretieren"). They are retained as exploratory features but the PRIMARY
+# predictors are the individual enzyme abundances (10.23.4) and the additive axis
+# scores (10.23.1). Ratio features are down-weighted in interpretation and should
+# not be presented as activity measurements.
 ENDO_RATIOS <- list(
   
   # Lyase-to-hydroxylase balance:
@@ -12500,13 +12507,19 @@ ENDO_RATIOS <- list(
     bio = "High = Δ5 block (17,20-lyase exceeds 3βHSD capacity → DHEA excess)"
   ),
   
-  # 11-Hydroxylase block (Wudy 2025):
-  # Low CYP11B1 → 11-deoxycortisol cannot be converted to cortisol
-  # → THS accumulation, the hallmark of ACC steroid metabolomics
-  CYP11B1_block = list(
+  # CYP21A2 → CYP11B1 step (11-deoxycortisol → cortisol)
+  # IMPORTANT (expert review, SAW 2026 + enzyme table):
+  #   The urine metabolomics shows consistently ELEVATED 11-deoxycortisol / THS,
+  #   which a priori would suggest a CYP11B1 block. However, the PROTEOMICS shows
+  #   CYP11B1 is ELEVATED (not reduced) in ACTs and shows NO ACC-vs-ACA difference.
+  #   Therefore this is NOT an abundance-level block — it is a neutral precursor/
+  #   product abundance ratio only. The THS phenotype is unexplained at the protein
+  #   level and is interrogated separately in 10.23.11. Do NOT interpret high values
+  #   here as a functional 11-hydroxylase deficiency.
+  CYP21A2_to_CYP11B1 = list(
     num = c("CYP21A2"),
     den = c("CYP11B1"),
-    bio = "High = 11-hydroxylase block (CYP21A2 product accumulates, low CYP11B1)"
+    bio = "NEUTRAL abundance ratio (NOT a block; CYP11B1 is elevated — see 10.23.11)"
   ),
   
   # Backdoor pathway activity relative to classic
@@ -13465,14 +13478,302 @@ if (length(phenotype_cor_list) >= 2) {
 
 
 # ============================================================================
-# ---- 10.23.10  Summary ----
+# ---- 10.23.10  Expert-concordance signature scoring ----
+# ============================================================================
+#
+# The steroidogenesis expert (SAW 2026) provided a curated, directional ACT
+# signature in the enzyme table: each enzyme annotated as ELEVATED or DECREASED
+# in ACTs relative to normal adrenal cortex. This subsection operationalises that
+# signature:
+#   (1) per-tumor CONCORDANCE SCORE = how well the tumor's enzyme profile matches
+#       the expected ↑/↓ directions vs the normal mean.
+#   (2) tests whether concordance differs by endocrine phenotype.
+
+message("\n---- 10.23.10  Expert-concordance signature scoring ----")
+
+# Validated directional signature (from SAW enzyme table, 2026):
+#   +1 = expected ELEVATED in ACT;  -1 = expected DECREASED in ACT
+EXPERT_SIGNATURE <- c(
+  # Cholesterol supply — grossly elevated (Conclusion 1)
+  HMGCR = 1, HMGCS1 = 1, SQLE = 1, DHCR7 = 1, CYP51A1 = 1, LDLR = 1, SCARB1 = 1,
+  # Pregnenolone production — elevated (Conclusion 2)
+  STAR = 1, CYP11A1 = 1,
+  # CYP hydroxylases
+  CYP11B1 = 1,      # elevated (NB: contradicts a THS block — see 10.23.11)
+  CYP17A1 = 1,      # elevated → androgen routing
+  CYP11B2 = -1,     # decreased (Conclusion 5)
+  # HSDs — Δ5 block (Conclusion 3)
+  HSD3B2 = -1,      # decreased (adrenal isoform)
+  # Conjugation / sulfation (Conclusion 4)
+  SULT2A1 = 1, PAPSS2 = 1, UGT2B7 = -1,
+  # Electron transfer
+  FDXR = 1,
+  # AKR / bile acid crossover (Conclusion 6)
+  AKR1C2 = -1, AKR1C4 = -1, AKR1D1 = -1, CYP7B1 = -1,
+  # Transport (Conclusion 4)
+  SLCO2B1 = -1
+)
+
+sig_enzymes <- intersect(names(EXPERT_SIGNATURE), rownames(hm_steroid))
+message("Expert-signature enzymes measured: ", length(sig_enzymes), "/",
+        length(EXPERT_SIGNATURE))
+message("  Missing: ",
+        paste(setdiff(names(EXPERT_SIGNATURE), sig_enzymes), collapse = ", "))
+
+normal_ids_full <- pheno_a$.sample_id[pheno_a$Group == "normal"]
+
+get_enzyme_vector <- function(sym) {
+  pid <- find_best_proteinid(sym, expr_log2, protein_annot_filt)
+  mat <- expr_log2
+  if (is.na(pid)) {
+    pid <- find_best_proteinid(sym, expr_log2_imp, protein_annot_filt_de)
+    mat <- expr_log2_imp
+  }
+  if (is.na(pid)) return(NULL)
+  v <- as.numeric(mat[pid, ]); names(v) <- colnames(mat); v
+}
+
+signed_dev_mat <- matrix(NA_real_, nrow = length(sig_enzymes), ncol = length(endo_ids),
+                         dimnames = list(sig_enzymes, endo_ids))
+for (sym in sig_enzymes) {
+  v <- get_enzyme_vector(sym)
+  if (is.null(v)) next
+  normal_mean <- mean(v[intersect(normal_ids_full, names(v))], na.rm = TRUE)
+  expected_dir <- EXPERT_SIGNATURE[[sym]]
+  for (s in endo_ids) {
+    if (!s %in% names(v) || is.na(v[s])) next
+    signed_dev_mat[sym, s] <- sign(v[s] - normal_mean) * expected_dir
+  }
+}
+
+concordance_score <- apply(signed_dev_mat, 2, function(x) {
+  x <- x[is.finite(x)]; if (length(x) == 0) return(NA_real_); mean(x > 0)
+})
+weighted_concordance <- apply(signed_dev_mat, 2, function(x) {
+  x <- x[is.finite(x)]; if (length(x) == 0) return(NA_real_); mean(x)
+})
+
+concordance_df <- tibble::tibble(
+  Sample = endo_ids,
+  Concordance_fraction = as.numeric(concordance_score[endo_ids]),
+  Concordance_weighted = as.numeric(weighted_concordance[endo_ids])
+) %>%
+  dplyr::left_join(
+    pheno_t %>% dplyr::select(.sample_id, EndoPhenotype, Cluster_CCP, Dx3),
+    by = c("Sample" = ".sample_id")
+  )
+
+write.csv(concordance_df,
+          file.path(SEC10_23_DIR, "10.23.10_expert_concordance_scores.csv"),
+          row.names = FALSE)
+
+message("\nConcordance score summary (fraction of signature matching expected direction):")
+print(summary(concordance_df$Concordance_fraction))
+
+conc_test <- concordance_df %>% dplyr::filter(!is.na(EndoPhenotype))
+kw_conc <- NA_real_
+if (nrow(conc_test) >= 8 && dplyr::n_distinct(conc_test$EndoPhenotype) >= 2) {
+  kw_conc <- tryCatch(
+    kruskal.test(Concordance_weighted ~ EndoPhenotype, data = conc_test)$p.value,
+    error = function(e) NA_real_
+  )
+  message("Concordance × EndoPhenotype (KW): p = ", signif(kw_conc, 4))
+  
+  print(
+    ggplot(conc_test,
+           aes(x = EndoPhenotype, y = Concordance_weighted, fill = EndoPhenotype)) +
+      geom_violin(alpha = 0.4, linewidth = 0.3) +
+      geom_jitter(aes(shape = Dx3), width = 0.12, size = 2, alpha = 0.7) +
+      stat_summary(fun = mean, geom = "crossbar", width = 0.4,
+                   linewidth = 0.5, color = "grey20") +
+      geom_hline(yintercept = 0, linetype = "dashed", color = "grey50") +
+      scale_fill_manual(values = ENDO_PAL) +
+      scale_shape_manual(values = c(ACA = 16, ACX = 17, ACC = 15, Other = 3),
+                         na.value = 4) +
+      theme_minimal() +
+      labs(title = "Expert-signature concordance by endocrine phenotype",
+           subtitle = paste0("Weighted concordance (+1 = full match to ACT signature)  |  KW p = ",
+                             signif(kw_conc, 3)),
+           x = "", y = "Weighted concordance", fill = "Phenotype", shape = "Dx") +
+      theme(legend.position = "right")
+  )
+}
+
+if (all(c("Androgen_classic", "Cortisol_completion") %in% colnames(endo_feat))) {
+  conc_axis <- concordance_df %>%
+    dplyr::left_join(
+      endo_feat %>% dplyr::select(Sample, Androgen_classic, Cortisol_completion),
+      by = "Sample"
+    )
+  print(
+    ggplot(conc_axis %>% dplyr::filter(!is.na(EndoPhenotype)),
+           aes(x = Concordance_weighted, y = Androgen_classic, color = EndoPhenotype)) +
+      geom_point(size = 3, alpha = 0.85) +
+      geom_smooth(method = "lm", se = FALSE, color = "grey40", linetype = "dashed") +
+      scale_color_manual(values = ENDO_PAL) +
+      theme_minimal() +
+      labs(title = "Signature concordance vs androgen axis",
+           subtitle = "Do tumors that best reproduce the ACT signature have the strongest androgen programme?",
+           x = "Weighted concordance to expert ACT signature",
+           y = "Androgen classic axis (mean z)", color = "Phenotype")
+  )
+}
+
+sig_ok <- rownames(signed_dev_mat)[rowSums(is.finite(signed_dev_mat)) > 0]
+if (length(sig_ok) >= 3) {
+  conc_order <- endo_ids[order(
+    pheno_t$EndoPhenotype[match(endo_ids, pheno_t$.sample_id)],
+    weighted_concordance[endo_ids]
+  )]
+  pheatmap(
+    signed_dev_mat[sig_ok, conc_order, drop = FALSE],
+    scale = "none", cluster_rows = TRUE, cluster_cols = FALSE,
+    color = colorRampPalette(c("#B2182B", "white", "#2166AC"))(3),
+    breaks = c(-1.5, -0.5, 0.5, 1.5),
+    legend_breaks = c(-1, 1), legend_labels = c("Discordant", "Concordant"),
+    annotation_col = ann_endo, annotation_colors = ann_endo_colors,
+    show_colnames = FALSE, fontsize_row = 8,
+    main = "Per-enzyme concordance with expert ACT signature (blue = expected direction)"
+  )
+}
+
+
+# ============================================================================
+# ---- 10.23.11  The unexplained THS / 11-deoxycortisol gap ----
+# ============================================================================
+#
+# Expert Conclusion 7: urine metabolomics shows consistently ELEVATED
+# 11-deoxycortisol (and metabolite THS) with NO plausible protein-level
+# explanation — CYP11B1 (11-deoxycortisol → cortisol) is ELEVATED, not reduced.
+# We test candidate explanations that do NOT require a CYP11B1 abundance deficit:
+#   A — SUBSTRATE PRESSURE: upstream supply outpaces CYP11B1 despite ↑CYP11B1.
+#   B — ELECTRON-DONOR LIMITATION: CYP11B1 exceeds its FDX1/FDXR supply.
+#   C — ABUNDANCE ≠ ACTIVITY: post-translational regulation (stated limitation).
+
+message("\n---- 10.23.11  THS / 11-deoxycortisol gap analysis ----")
+
+ths_enzymes <- intersect(
+  c("STAR", "CYP11A1", "CYP21A2", "CYP11B1", "FDX1", "FDXR", "POR", "HSD3B2"),
+  rownames(hm_steroid)
+)
+
+if ("CYP11B1" %in% ths_enzymes) {
+  upstream_supply <- intersect(c("STAR", "CYP11A1", "CYP21A2"), rownames(hm_steroid))
+  ths_df <- tibble::tibble(Sample = colnames(hm_steroid))
+  ths_df$CYP11B1 <- as.numeric(hm_steroid["CYP11B1", ])
+  if (length(upstream_supply) >= 2) {
+    ths_df$Upstream_supply <- colMeans(hm_steroid[upstream_supply, , drop = FALSE], na.rm = TRUE)
+    ths_df$Substrate_pressure <- ths_df$Upstream_supply - ths_df$CYP11B1
+  }
+  mito_donors <- intersect(c("FDX1", "FDXR"), rownames(hm_steroid))
+  if (length(mito_donors) >= 1) {
+    ths_df$Mito_donors <- if (length(mito_donors) == 1)
+      as.numeric(hm_steroid[mito_donors, ]) else
+        colMeans(hm_steroid[mito_donors, , drop = FALSE], na.rm = TRUE)
+    ths_df$CYP11B1_vs_donors <- ths_df$CYP11B1 - ths_df$Mito_donors
+  }
+  ths_df <- ths_df %>%
+    dplyr::left_join(pheno_a %>% dplyr::select(.sample_id, Group),
+                     by = c("Sample" = ".sample_id")) %>%
+    dplyr::left_join(pheno_t %>% dplyr::select(.sample_id, EndoPhenotype, Dx3),
+                     by = c("Sample" = ".sample_id"))
+  write.csv(ths_df, file.path(SEC10_23_DIR, "10.23.11_THS_gap_features.csv"),
+            row.names = FALSE)
+  
+  if ("Substrate_pressure" %in% colnames(ths_df)) {
+    sp_test <- tryCatch(wilcox.test(Substrate_pressure ~ Group, data = ths_df)$p.value,
+                        error = function(e) NA_real_)
+    sp_tumor <- mean(ths_df$Substrate_pressure[ths_df$Group == "tumor"], na.rm = TRUE)
+    sp_normal <- mean(ths_df$Substrate_pressure[ths_df$Group == "normal"], na.rm = TRUE)
+    message("\nHypothesis A (substrate pressure = upstream supply − CYP11B1):")
+    message("  Tumor mean = ", round(sp_tumor, 3), " | Normal mean = ", round(sp_normal, 3),
+            " | Wilcoxon p = ", signif(sp_test, 4))
+    message("  ", if (is.finite(sp_test) && sp_test < 0.05 && sp_tumor > sp_normal)
+      "SUPPORTED: upstream supply outpaces CYP11B1 despite ↑CYP11B1." else
+        "NOT clearly supported by abundance data.")
+    print(
+      ggplot(ths_df %>% dplyr::filter(!is.na(Group)),
+             aes(x = Group, y = Substrate_pressure, fill = Group)) +
+        geom_violin(alpha = 0.4) + geom_jitter(width = 0.12, size = 1.8, alpha = 0.6) +
+        geom_hline(yintercept = 0, linetype = "dashed", color = "grey50") +
+        scale_fill_manual(values = GROUP_COLORS_TN) + theme_minimal() +
+        labs(title = "THS gap — Hypothesis A: substrate pressure on CYP11B1",
+             subtitle = paste0("Upstream (STAR+CYP11A1+CYP21A2) − CYP11B1  |  Wilcoxon p = ",
+                               signif(sp_test, 3)),
+             x = "", y = "Substrate pressure (mean z)") +
+        theme(legend.position = "none")
+    )
+  }
+  
+  if ("CYP11B1_vs_donors" %in% colnames(ths_df)) {
+    ed_test <- tryCatch(wilcox.test(CYP11B1_vs_donors ~ Group, data = ths_df)$p.value,
+                        error = function(e) NA_real_)
+    ed_tumor <- mean(ths_df$CYP11B1_vs_donors[ths_df$Group == "tumor"], na.rm = TRUE)
+    message("\nHypothesis B (CYP11B1 − mitochondrial donors FDX1/FDXR):")
+    message("  Tumor mean = ", round(ed_tumor, 3), " | Wilcoxon p = ", signif(ed_test, 4))
+    message("  ", if (is.finite(ed_test) && ed_test < 0.05 && ed_tumor > 0)
+      "SUPPORTED: CYP11B1 exceeds its electron-donor supply in tumors." else
+        "NOT clearly supported: donors scale with (or exceed) CYP11B1.")
+    print(
+      ggplot(ths_df %>% dplyr::filter(!is.na(Group)),
+             aes(x = Mito_donors, y = CYP11B1, color = Group)) +
+        geom_point(size = 2, alpha = 0.7) +
+        geom_abline(slope = 1, intercept = 0, linetype = "dotted", color = "grey50") +
+        geom_smooth(method = "lm", se = FALSE) +
+        scale_color_manual(values = GROUP_COLORS_TN) + theme_minimal() +
+        labs(title = "THS gap — Hypothesis B: CYP11B1 vs mitochondrial electron donors",
+             subtitle = "Points above dotted line = CYP11B1 exceeds FDX1/FDXR supply",
+             x = "Mitochondrial donors (FDX1/FDXR, mean z)", y = "CYP11B1 (z)", color = "Group")
+    )
+  }
+  
+  # Optional auto-correlation with matched urine 11-deoxycortisol / THS metabolite
+  ths_metab_found <- FALSE
+  if (exists("metab_proc") && is.data.frame(metab_proc)) {
+    ths_metab_col <- grep("deoxycortisol|THS|11.?deoxy|tetrahydro.?11",
+                          colnames(metab_proc), ignore.case = TRUE, value = TRUE)
+    if (length(ths_metab_col) >= 1) {
+      ths_metab_found <- TRUE
+      message("\nMatched THS-related metabolite column(s): ", paste(ths_metab_col, collapse = ", "))
+      for (mcol in ths_metab_col) {
+        merged <- ths_df %>%
+          dplyr::inner_join(metab_proc %>% dplyr::select(Sample, dplyr::all_of(mcol)), by = "Sample")
+        merged_cc <- merged[is.finite(merged[[mcol]]) & is.finite(merged$CYP11B1), ]
+        if (nrow(merged_cc) >= 6) {
+          ct1 <- cor.test(merged_cc$CYP11B1, merged_cc[[mcol]], method = "spearman")
+          message("  CYP11B1 vs ", mcol, ": rho = ", round(ct1$estimate, 3),
+                  ", p = ", signif(ct1$p.value, 3), " (expect NEGATIVE if abundance explained clearance)")
+          if ("Substrate_pressure" %in% colnames(merged_cc)) {
+            ct2 <- cor.test(merged_cc$Substrate_pressure, merged_cc[[mcol]], method = "spearman")
+            message("  Substrate_pressure vs ", mcol, ": rho = ", round(ct2$estimate, 3),
+                    ", p = ", signif(ct2$p.value, 3), " (expect POSITIVE under Hypothesis A)")
+          }
+        }
+      }
+    }
+  }
+  if (!ths_metab_found) {
+    message("\nNo matched THS/11-deoxycortisol metabolite column available.")
+    message("  → THS gap assessed from protein structure only (Hypotheses A/B).")
+    message("  → If urine metabolomics is loaded (10.13), this will auto-correlate.")
+  }
+  message("\nInterpretation: if neither substrate pressure nor donor limitation is")
+  message("supported, elevated 11-deoxycortisol/THS is best explained as ACTIVITY-level /")
+  message("post-translational regulation of CYP11B1 not captured by abundance proteomics —")
+  message("state as a limitation; candidate for phosphoproteomic / activity follow-up.")
+} else {
+  message("CYP11B1 not detected — THS gap analysis skipped.")
+}
+
+
+# ============================================================================
+# ---- 10.23.12  Summary ----
 # ============================================================================
 
 message("\n", strrep("=", 60))
 message("SECTION 10.23 COMPLETE")
 message(strrep("=", 60))
 
-# Compile summary
 summary_10_23 <- tibble::tribble(
   ~Metric, ~Value,
   "Samples with endocrine phenotype", n_endo,
@@ -13482,12 +13783,11 @@ summary_10_23 <- tibble::tribble(
   "Permutation p-value (logistic)", signif(perm_p_logistic, 4),
   "Significant axis scores (KW p<0.05)", sum(score_kw$kw_p < 0.05, na.rm = TRUE),
   "Significant enzymes (KW p<0.05)", sum(enz_kw$KW_p < 0.05, na.rm = TRUE),
+  "Expert-concordance × phenotype (KW p)", if (exists("kw_conc")) signif(kw_conc, 4) else NA,
   "Cluster × phenotype Fisher p", signif(fp_endo_cl, 4)
 )
 
-write.csv(summary_10_23,
-          file.path(SEC10_23_DIR, "10.23.10_summary.csv"),
-          row.names = FALSE)
+write.csv(summary_10_23, file.path(SEC10_23_DIR, "10.23.12_summary.csv"), row.names = FALSE)
 
 message("\n--- Summary ---")
 print(as.data.frame(summary_10_23))
@@ -13501,20 +13801,29 @@ message("  10.23.6  Per-sample prediction results (identify misclassifications)"
 message("  10.23.7  ROC curves (one-vs-rest per phenotype)")
 message("  10.23.8  Cluster × phenotype cross-tabulation")
 message("  10.23.9  Phenotype-specific co-regulation networks")
-message("  10.23.10 Summary table")
+message("  10.23.10 Expert-concordance signature scores")
+message("  10.23.11 THS / 11-deoxycortisol gap analysis")
+message("  10.23.12 Summary table")
 
-message("\n--- Biological interpretation guide ---")
-message("1. Virilization is predicted by HIGH Androgen_classic axis")
-message("   (CYP17A1 lyase + CYB5A + AKR1C3 + SULT2A1)")
-message("   and HIGH Lyase_vs_Hydroxylase ratio (CYB5A/POR)")
-message("2. Cushing is predicted by HIGH Cortisol_completion axis")
-message("   (STAR + CYP11A1 + HSD3B2 + CYP21A2 + CYP11B1)")
-message("   and LOW CYP11B1_block ratio")
-message("3. Combined = both axes active simultaneously")
-message("4. Non-functional = LOW Steroidogenic_capacity overall")
-message("5. The Androgen_vs_Cortisol ratio is the single most")
-message("   informative predictor: it captures the CYP17A1 branch")
-message("   point decision between androgen and cortisol production.")
-message("6. Rewiring networks (10.23.9) show that Virilizing tumors")
-message("   have stronger CYP17A1-CYB5A co-regulation, while Cushing")
-message("   tumors maintain the CYP21A2-CYP11B1 axis.")
+message("\n--- Biological interpretation guide (expert-aligned, SAW 2026) ---")
+message("1. FUNCTION > SUBTYPE. The proteome predicts steroidogenic FUNCTION")
+message("   (virilizing vs non-functional) far better than malignancy subtype.")
+message("   ACA-vs-ACC enzyme differences are minimal and barely touch hormonal")
+message("   steroids (expert), consistent with strong Virilization/Non-functional")
+message("   AUC (~0.8) but weak Cushing/Combined AUC (~0.5-0.6).")
+message("2. VIRILIZATION is the best-resolved phenotype, driven by the VALIDATED")
+message("   Δ5/androgen axis: ↓HSD3B2 + ↑CYP17A1 + ↑CYB5A → Δ5-steroid (DHEA)")
+message("   excess, routed to sulfation by ↑SULT2A1 + ↑PAPSS2 (expert Concl. 3-4).")
+message("   This is the dominant, reproducible steroidogenic rewiring.")
+message("3. NON-FUNCTIONAL = globally LOW Steroidogenic_capacity.")
+message("4. CUSHING / COMBINED are poorly separated at the proteome level — the")
+message("   cortisol-completion machinery (incl. CYP11B1) is broadly ELEVATED")
+message("   across ACTs and does not cleanly track the clinical cortisol phenotype.")
+message("5. THS PARADOX (expert Concl. 7): elevated urinary 11-deoxycortisol/THS")
+message("   is NOT explained by enzyme abundance — CYP11B1 is elevated, not reduced.")
+message("   The old 'CYP11B1_block' ratio was therefore relabelled as a neutral")
+message("   abundance ratio. 10.23.11 tests substrate-pressure and electron-donor")
+message("   hypotheses; if unsupported, the phenotype is activity-level/post-")
+message("   translational and should be flagged as a limitation, not over-claimed.")
+message("6. RATIOS are exploratory only (expert: 'nur Relativaussagen'). Primary")
+message("   predictors are individual enzymes and additive axis scores.")
