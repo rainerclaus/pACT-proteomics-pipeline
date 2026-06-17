@@ -1,4 +1,43 @@
 ############################################################
+##  POST-SAW REVIEW PATCH — CHANGELOG                     ##
+##  SCRIPT_VERSION: 2026-05-21_postSAW                    ##
+##  Patched: 2026-06-17                                   ##
+##                                                        ##
+##  Fixes applied (see inline "FIX n (post-SAW review)"   ##
+##  comments at each site):                               ##
+##   1 [BLOCKER]  Defined panel_marker_of before its use  ##
+##               in 8.13.5 panel_summary (run no longer   ##
+##               aborts before Sections 9/10).            ##
+##   2 [DEADCODE] Rewired 10.19 to identity_scores/iddf   ##
+##               (10.9 outputs) instead of obsolete       ##
+##               zona_scores/zdf (was silently skipped).  ##
+##   4 [METHODS]  Corrected ssgsea_score comment: it is a ##
+##               custom ssGSEA-LIKE rank-sum score, NOT   ##
+##               Barbie 2009 ssGSEA. GSVA swap noted.     ##
+##   5 [RUNTIME]  Parameterised permutation test:         ##
+##               N_PERM_ENDO=300 default, 1000 if         ##
+##               PUBLICATION_RUN=TRUE; skip if n<12.      ##
+##   6 [EXPERT]   10.10 HSD3B2 per-cluster title now      ##
+##               states no per-cluster difference (SAW    ##
+##               p8); Delta5 drop is tumor-vs-normal.     ##
+##   7 [EXPERT]   10.11 THS titles no longer claim a      ##
+##               CYP11B1 "block"; 11-deoxycortisol/THS    ##
+##               has no protein-level explanation         ##
+##               (SAW p9 / Conclusion 7).                 ##
+##   8 [EXPERT]   Added shared ACA_ACC_CAPTION noting      ##
+##               minimal subtype differences (SAW p4);    ##
+##               attached to subtype-contrast figures.    ##
+##   9 [POLISH]   Replaced deprecated aes_string() with   ##
+##               aes(.data[[...]]) (3 sites).             ##
+##                                                        ##
+##  NOTE: PDF figure deck (20260511...SAW.pdf) predates    ##
+##  the ENDO_RATIOS rename (CYP11B1_block ->              ##
+##  CYP21A2_to_CYP11B1, per Concl.7). Re-render figures   ##
+##  from this script so deck matches code (Issue 3).      ##
+##  Verified: parses cleanly under R 4.3.3.               ##
+############################################################
+
+############################################################
 ##                                                        ##
 ##  PROTEOMICS ANALYSIS PIPELINE                          ##
 ##  Adrenocortical Tumour (ACT) proteomic profiling       ##
@@ -2286,6 +2325,19 @@ stopifnot(identical(colnames(expr_log2_t), pheno_t$.sample_id))
 # ==========================================================
 # One-way ANOVA-like moderated F-test via limma to identify
 # proteins with significant expression differences among subgroups.
+
+# FIX 8 (post-SAW review): SAW notes the ACA-vs-ACC steroidogenic differences
+# are minimal and barely affect the hormonally active steroids (consistent with
+# the urine/metabolomics data). Use this shared caption on subtype-contrast
+# figures so the modest effect size is not over-interpreted. The dominant axis
+# of variation in these data is tumor-vs-normal / functional phenotype, not
+# histological subtype.
+ACA_ACC_CAPTION <- paste0(
+  "Note (SAW review): ACA-vs-ACC differences in steroidogenic enzymes are ",
+  "minimal and barely affect hormonally active steroids; interpret subtype ",
+  "contrasts with caution. Function > subtype."
+)
+
 pheno_3 <- pheno_t %>%
   mutate(
     dx = dplyr::case_when(
@@ -5654,6 +5706,15 @@ print(
 )
 
 # ---- Save panel results to CSV ----
+# FIX 1 (post-SAW review): `panel_marker_of` was referenced below but never
+# defined, which aborted the run before Sections 9/10 could execute. Derive it
+# by looking up each final panel protein's cluster-of-strongest-effect from
+# candidate_pool (built in 8.13.1).
+panel_marker_of <- candidate_pool$MarkerOf[
+  match(final_panel_ids, candidate_pool$ProteinID)
+]
+panel_marker_of[is.na(panel_marker_of)] <- "unassigned"
+
 panel_summary <- data.frame(
   Rank      = seq_along(final_panel_ids),
   ProteinID = final_panel_ids,
@@ -7144,8 +7205,12 @@ message("ssGSEA input: ", nrow(ssgsea_mat), " unique SYMBOLs × ", ncol(ssgsea_m
 # Convert gene sets to list format for GSVA/ssGSEA
 kinase_gs_list <- split(kinase_t2g$gene_symbol, kinase_t2g$gs_name)
 
-# Simple ssGSEA implementation (rank-based enrichment score per sample)
-# Uses the same approach as Barbie et al. 2009
+# FIX 4 (post-SAW review): this is a custom rank-sum enrichment score, NOT the
+# Barbie et al. 2009 ssGSEA algorithm (which uses an integrated weighted ECDF
+# difference). The previous comment overstated the method. It is ssGSEA-like:
+# per-sample gene ranks, mean rank of set members minus mean rank of non-members,
+# scaled to [-1, 1]. For a validated implementation, swap in GSVA::gsva(method =
+# "ssgsea"). Naming kept as `ssgsea_score` to avoid breaking downstream calls.
 ssgsea_score <- function(mat, gene_sets, min_overlap = 5) {
   scores <- matrix(NA_real_, nrow = length(gene_sets), ncol = ncol(mat))
   rownames(scores) <- names(gene_sets)
@@ -10228,7 +10293,7 @@ if(!STEROID_READY){ message("  Skip 10.10.") } else {
               scale_fill_manual(values=cluster_pal)+
               scale_shape_manual(values=c(ACA=16,ACX=17,ACC=15,Other=3),na.value=4)+
               facet_wrap(~Gene,scales="free_y",ncol=4)+theme_minimal()+
-              labs(title="3bHSD isoforms per cluster (shape=Dx)\n(Are there clusters with retained HSD3B2 = less Delta5 block?)",
+              labs(title="3bHSD isoforms per cluster (shape=Dx)\n(SAW review: no per-cluster HSD3B2 difference; the HSD3B2 drop driving Delta5 routing is a tumor-vs-normal effect, not cluster-specific)",
                    x="",y="log2 abundance")+theme(legend.position="bottom"))
     }
     
@@ -10270,7 +10335,7 @@ if(!STEROID_READY){ message("  Skip 10.11.") } else {
     print(ggplot(ths_long,aes(x=Group,y=Abundance,color=Group))+geom_violin(fill=NA,alpha=0.5)+
             geom_jitter(width=0.12,size=2,alpha=0.7)+scale_color_manual(values=GROUP_COLORS_TN)+
             facet_wrap(~Gene,scales="free_y",ncol=3)+theme_minimal()+
-            labs(title="THS pathway: 11-hydroxylase block\n(Wudy 2025: THS elevated in pACTs, especially pACCs)",
+            labs(title="THS pathway enzymes (tumor vs normal)\n(THS elevated in pACTs per Wudy 2025; note SAW: no protein-level CYP11B1 block explains this - see ACC-vs-ACA panel)",
                  x="",y="log2 abundance")+theme(legend.position="none"))
     
     # Per Dx3 (ACC vs ACA) -- the key Wudy test
@@ -10293,8 +10358,9 @@ if(!STEROID_READY){ message("  Skip 10.11.") } else {
                 geom_jitter(width=0.12,size=2,alpha=0.7)+
                 scale_fill_manual(values=c(ACC="deepskyblue",ACA="orange",ACX="darkgreen",Other="grey60"))+
                 facet_wrap(~label,scales="free_y",ncol=3)+theme_minimal()+
-                labs(title="THS pathway enzymes: ACC vs ACA\n(Wudy 2025: CYP11B1 more reduced in ACC -> higher THS)",
-                     x="",y="log2 abundance")+theme(legend.position="none"))
+                labs(title="THS pathway enzymes: ACC vs ACA\n(SAW review: CYP11B1 NOT reduced at protein level; elevated 11-deoxycortisol/THS has no protein-level explanation - candidate for activity/phospho follow-up)",
+                     x="",y="log2 abundance",
+                     caption=if(exists("ACA_ACC_CAPTION")) ACA_ACC_CAPTION else NULL)+theme(legend.position="none"))
         write.csv(ths_stats,file.path(SEC10_DIR,"10.11_THS_pathway_ACC_vs_ACA.csv"),row.names=FALSE)
         message("CYP11B1 ACC vs ACA: ",
                 ifelse("CYP11B1" %in% ths_stats$Gene,
@@ -11739,7 +11805,7 @@ if (!STEROID_READY) {
       d <- d[complete.cases(d), , drop = FALSE]
       if (nrow(d) < 6) next
       ct <- suppressWarnings(cor.test(d[[ps]], d[[us]], method = "spearman"))
-      gp <- ggplot(d, aes_string(x = ps, y = us, color = "Cluster_CCP")) +
+      gp <- ggplot(d, aes(x = .data[[ps]], y = .data[[us]], color = .data[["Cluster_CCP"]])) +
         geom_point(size = 2.5, alpha = 0.9) +
         geom_smooth(method = "lm", se = FALSE, color = "grey30") +
         scale_color_manual(values = cluster_pal) +
@@ -12047,16 +12113,25 @@ if(!STEROID_READY){ message("  Skip 10.18.") } else {
 # NOTE: This uses the SAME zona signatures as 10.9 but focuses
 # on per-cluster characterisation rather than the ACC/ACA hypothesis.
 message("\n---- 10.19 Differentiation state scoring ----")
-if(!STEROID_READY){ message("  Skip 10.19.") } else {
-  if(exists("zona_scores")&&length(zona_scores)>=2){
-    zl<-zdf %>% tidyr::pivot_longer(cols=all_of(names(zona_scores)),names_to="Sig",values_to="Score")
-    zt<-zl %>% dplyr::filter(Group=="tumor",!is.na(Cluster))
-    if(nrow(zt)>0) print(ggplot(zt,aes(x=Cluster,y=Score,fill=Cluster))+geom_violin(alpha=0.4)+
-                           geom_jitter(width=0.15,size=1.3,alpha=0.6)+facet_wrap(~Sig,scales="free_y",ncol=3)+
-                           scale_fill_manual(values=cluster_pal)+theme_minimal()+
-                           labs(title="Differentiation signatures per cluster",y="Score")+theme(legend.position="none"))
-  } else message("  Run 10.9 first for zona scores.")
-} # end 10.19
+# FIX 2 (post-SAW review): 10.9 was rewritten to produce `identity_scores` /
+# `iddf` (zonation + developmental split). This block previously guarded on the
+# obsolete `zona_scores` / `zdf`, so it always silently skipped. Rewired below
+# to the objects 10.9 actually creates.
+if(!STEROID_READY){ message("  Skip 10.19.") } else if(
+  exists("iddf") && exists("identity_scores") && length(identity_scores) >= 2){
+  sig_cols_1019 <- intersect(names(identity_scores), colnames(iddf))
+  zl <- iddf %>% tidyr::pivot_longer(cols = dplyr::all_of(sig_cols_1019),
+                                     names_to = "Sig", values_to = "Score")
+  zt <- zl %>% dplyr::filter(Group == "tumor", !is.na(Cluster))
+  if(nrow(zt) > 0) print(ggplot(zt, aes(x = Cluster, y = Score, fill = Cluster)) +
+                           geom_violin(alpha = 0.4) +
+                           geom_jitter(width = 0.15, size = 1.3, alpha = 0.6) +
+                           facet_wrap(~ Sig, scales = "free_y", ncol = 3) +
+                           scale_fill_manual(values = cluster_pal) + theme_minimal() +
+                           labs(title = "Differentiation / zonation signatures per cluster",
+                                y = "Score") + theme(legend.position = "none"))
+} else message("  Run 10.9 first (identity_scores / iddf not available).")
+# end 10.19
 
 # ==========================================================
 # ---- 10.20  Outlier analysis ----
@@ -12776,8 +12851,8 @@ if (all(c("Lyase_vs_Hydroxylase", "z_CYP11B1") %in% colnames(endo_feat)) ||
   
   print(
     ggplot(ef_plot,
-           aes_string(x = "Lyase_vs_Hydroxylase", y = y_var,
-                      color = "EndoPhenotype", shape = "EndoPhenotype")) +
+           aes(x = .data[["Lyase_vs_Hydroxylase"]], y = .data[[y_var]],
+                      color = .data[["EndoPhenotype"]], shape = .data[["EndoPhenotype"]])) +
       geom_point(size = 3.5, alpha = 0.85) +
       geom_vline(xintercept = 0, linetype = "dashed", color = "grey60") +
       geom_hline(yintercept = 0, linetype = "dashed", color = "grey60") +
@@ -13138,9 +13213,23 @@ if (!is.null(rf_full)) {
 
 # ---- 10.23.5d  Permutation test for model significance ----
 
-message("\n  Permutation test (1000 permutations) ...")
+# FIX 5 (post-SAW review): the 1000x permutation x LOO x multinom loop dominated
+# total runtime. Parameterised below: fast default (300) for interactive runs,
+# full 1000 only when PUBLICATION_RUN is TRUE. Also skips entirely when the
+# sample size is too small for the test to be meaningful.
+PUBLICATION_RUN <- if (exists("PUBLICATION_RUN")) PUBLICATION_RUN else FALSE
+N_PERM_ENDO <- if (PUBLICATION_RUN) 1000L else 300L
+RUN_PERM_TEST <- n_samples >= 12
 
-N_PERM_ENDO <- 1000
+if (!RUN_PERM_TEST) {
+  message("\n  Skipping permutation test (n_samples < 12; underpowered).")
+  perm_p_logistic <- NA_real_
+  perm_acc_logistic <- numeric(0)
+} else {
+
+message("\n  Permutation test (", N_PERM_ENDO, " permutations",
+        if (!PUBLICATION_RUN) "; set PUBLICATION_RUN=TRUE for 1000" else "", ") ...")
+
 set.seed(42)
 
 perm_acc_logistic <- numeric(N_PERM_ENDO)
@@ -13194,6 +13283,8 @@ print(
                         " permutations): endocrine phenotype prediction"),
          x = "LOO-CV accuracy (%)", y = "Count")
 )
+
+} # end RUN_PERM_TEST else block (FIX 5)
 
 
 # ============================================================================
@@ -13347,7 +13438,7 @@ if (nrow(endo_feat) >= 10) {
       
       print(
         ggplot(endo_dual,
-               aes_string(x = "Cluster_CCP", y = sc, fill = "EndoPhenotype")) +
+               aes(x = .data[["Cluster_CCP"]], y = .data[[sc]], fill = .data[["EndoPhenotype"]])) +
           geom_boxplot(alpha = 0.5, outlier.size = 1) +
           geom_jitter(aes(shape = Dx3), size = 1.8, alpha = 0.7,
                       position = position_jitterdodge(jitter.width = 0.15,
