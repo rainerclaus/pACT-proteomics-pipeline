@@ -1,40 +1,40 @@
 ############################################################
-##  POST-SAW REVIEW PATCH — CHANGELOG                     ##
-##  SCRIPT_VERSION: 2026-05-21_postSAW                    ##
-##  Patched: 2026-06-17                                   ##
+##  CHANGELOG — POST-SAW REVIEW + DLK1 SECTION            ##
+##  SCRIPT_VERSION: 2026-06-18_postSAW_DLK1               ##
+##  Patched: 2026-06-17 (fixes), 2026-06-18 (Section 11)  ##
 ##                                                        ##
-##  Fixes applied (see inline "FIX n (post-SAW review)"   ##
-##  comments at each site):                               ##
-##   1 [BLOCKER]  Defined panel_marker_of before its use  ##
-##               in 8.13.5 panel_summary (run no longer   ##
-##               aborts before Sections 9/10).            ##
-##   2 [DEADCODE] Rewired 10.19 to identity_scores/iddf   ##
-##               (10.9 outputs) instead of obsolete       ##
-##               zona_scores/zdf (was silently skipped).  ##
-##   4 [METHODS]  Corrected ssgsea_score comment: it is a ##
-##               custom ssGSEA-LIKE rank-sum score, NOT   ##
-##               Barbie 2009 ssGSEA. GSVA swap noted.     ##
-##   5 [RUNTIME]  Parameterised permutation test:         ##
-##               N_PERM_ENDO=300 default, 1000 if         ##
-##               PUBLICATION_RUN=TRUE; skip if n<12.      ##
-##   6 [EXPERT]   10.10 HSD3B2 per-cluster title now      ##
-##               states no per-cluster difference (SAW    ##
-##               p8); Delta5 drop is tumor-vs-normal.     ##
-##   7 [EXPERT]   10.11 THS titles no longer claim a      ##
-##               CYP11B1 "block"; 11-deoxycortisol/THS    ##
-##               has no protein-level explanation         ##
-##               (SAW p9 / Conclusion 7).                 ##
-##   8 [EXPERT]   Added shared ACA_ACC_CAPTION noting      ##
-##               minimal subtype differences (SAW p4);    ##
-##               attached to subtype-contrast figures.    ##
-##   9 [POLISH]   Replaced deprecated aes_string() with   ##
-##               aes(.data[[...]]) (3 sites).             ##
+##  POST-SAW FIXES (inline "FIX n (post-SAW review)"):    ##
+##   1 [BLOCKER]  Defined panel_marker_of before use in   ##
+##               8.13.5 (run no longer aborts pre-9/10).  ##
+##   2 [DEADCODE] Rewired 10.19 to identity_scores/iddf.  ##
+##   4 [METHODS]  Corrected ssgsea_score comment (custom  ##
+##               rank-sum, NOT Barbie 2009; GSVA noted).  ##
+##   5 [RUNTIME]  Parameterised permutation test          ##
+##               (N_PERM_ENDO 300 default / 1000 if       ##
+##               PUBLICATION_RUN; skip if n<12).          ##
+##   6 [EXPERT]   10.10 HSD3B2 per-cluster title fixed     ##
+##               (no per-cluster diff; SAW p8).           ##
+##   7 [EXPERT]   10.11 THS titles fixed (no CYP11B1      ##
+##               block; SAW p9 / Concl.7).                ##
+##   8 [EXPERT]   ACA_ACC_CAPTION on subtype contrasts.   ##
+##   9 [POLISH]   aes_string() -> aes(.data[[...]]).      ##
 ##                                                        ##
-##  NOTE: PDF figure deck (20260511...SAW.pdf) predates    ##
-##  the ENDO_RATIOS rename (CYP11B1_block ->              ##
-##  CYP21A2_to_CYP11B1, per Concl.7). Re-render figures   ##
-##  from this script so deck matches code (Issue 3).      ##
-##  Verified: parses cleanly under R 4.3.3.               ##
+##  NEW (2026-06-18): SECTION 11 - DLK1-CENTRIC ANALYSES  ##
+##   11.1 abundance landscape (T-vs-N, cluster, Dx3,      ##
+##        Notch-ligand ubiquity ranking)                  ##
+##   11.2 DLK1 vs Notch/ABCB1/SYP axis (co-abundance +    ##
+##        predicted-vs-observed correlation signs)        ##
+##   11.3 DLK1 x ABCB1 chemoresistance quadrant (bulk     ##
+##        proxy for Sun 2025 DLK1+ABCB1+ subset)          ##
+##   11.4 DLK1 vs steroidogenic load (Mariniello 2025)    ##
+##   11.5 DLK1 vs fetal/progenitor identity (10.9)        ##
+##   11.6 DLK1 clinical association (KM + Cox)            ##
+##   11.7 genome-wide DLK1 co-expression + GO ORA         ##
+##   Literature: Sun Nat Commun 2025; Mariniello Cancer   ##
+##   Commun 2025; Fincke/Claus pACT Short Report.         ##
+##   Soft NA-handling; DLK1-dependent panels self-guard.  ##
+##                                                        ##
+##  Whole script verified to parse under R 4.3.3.         ##
 ############################################################
 
 ############################################################
@@ -2438,7 +2438,7 @@ for (nm in names(pairwise_tables)) {
             file.path(OUTDIR, paste0("TUMOR_pairwise_", nm, ".csv")),
             row.names = FALSE)
 }
-    
+
 # ==========================================================
 # ---- 7.2  ACC vs ACA — Volcano plot + GSEA ----
 # ==========================================================
@@ -10819,7 +10819,7 @@ if (!STEROID_READY) {
   message("  Backbone edges (known interactions): ", nrow(backbone))
   
   # ---- 10.12b.4  Helper: extract edges from a correlation matrix ----
- extract_edges <- function(cor_mat, gene_names, threshold, layout) {
+  extract_edges <- function(cor_mat, gene_names, threshold, layout) {
     # Only use genes that are in BOTH the cor_mat and the layout
     gene_names <- intersect(gene_names, intersect(rownames(cor_mat), colnames(cor_mat)))
     gene_names <- intersect(gene_names, layout$Gene)
@@ -12852,7 +12852,7 @@ if (all(c("Lyase_vs_Hydroxylase", "z_CYP11B1") %in% colnames(endo_feat)) ||
   print(
     ggplot(ef_plot,
            aes(x = .data[["Lyase_vs_Hydroxylase"]], y = .data[[y_var]],
-                      color = .data[["EndoPhenotype"]], shape = .data[["EndoPhenotype"]])) +
+               color = .data[["EndoPhenotype"]], shape = .data[["EndoPhenotype"]])) +
       geom_point(size = 3.5, alpha = 0.85) +
       geom_vline(xintercept = 0, linetype = "dashed", color = "grey60") +
       geom_hline(yintercept = 0, linetype = "dashed", color = "grey60") +
@@ -13226,64 +13226,64 @@ if (!RUN_PERM_TEST) {
   perm_p_logistic <- NA_real_
   perm_acc_logistic <- numeric(0)
 } else {
-
-message("\n  Permutation test (", N_PERM_ENDO, " permutations",
-        if (!PUBLICATION_RUN) "; set PUBLICATION_RUN=TRUE for 1000" else "", ") ...")
-
-set.seed(42)
-
-perm_acc_logistic <- numeric(N_PERM_ENDO)
-perm_acc_rf <- numeric(N_PERM_ENDO)
-
-for (p in seq_len(N_PERM_ENDO)) {
-  perm_labels <- sample(model_df$EndoPhenotype)
   
-  # Quick LOO-CV with permuted labels (logistic)
-  preds_perm <- character(n_samples)
-  for (i in seq_len(n_samples)) {
-    train_p <- model_df[-i, keep_features, drop = FALSE]
-    train_p$Y <- perm_labels[-i]
-    test_p <- model_df[i, keep_features, drop = FALSE]
+  message("\n  Permutation test (", N_PERM_ENDO, " permutations",
+          if (!PUBLICATION_RUN) "; set PUBLICATION_RUN=TRUE for 1000" else "", ") ...")
+  
+  set.seed(42)
+  
+  perm_acc_logistic <- numeric(N_PERM_ENDO)
+  perm_acc_rf <- numeric(N_PERM_ENDO)
+  
+  for (p in seq_len(N_PERM_ENDO)) {
+    perm_labels <- sample(model_df$EndoPhenotype)
     
-    fit_p <- tryCatch(
-      nnet::multinom(Y ~ ., data = train_p, trace = FALSE, MaxNWts = 5000, maxit = 100),
-      error = function(e) NULL
-    )
-    preds_perm[i] <- if (!is.null(fit_p))
-      as.character(predict(fit_p, newdata = test_p)) else NA_character_
+    # Quick LOO-CV with permuted labels (logistic)
+    preds_perm <- character(n_samples)
+    for (i in seq_len(n_samples)) {
+      train_p <- model_df[-i, keep_features, drop = FALSE]
+      train_p$Y <- perm_labels[-i]
+      test_p <- model_df[i, keep_features, drop = FALSE]
+      
+      fit_p <- tryCatch(
+        nnet::multinom(Y ~ ., data = train_p, trace = FALSE, MaxNWts = 5000, maxit = 100),
+        error = function(e) NULL
+      )
+      preds_perm[i] <- if (!is.null(fit_p))
+        as.character(predict(fit_p, newdata = test_p)) else NA_character_
+    }
+    valid_p <- !is.na(preds_perm)
+    perm_acc_logistic[p] <- mean(preds_perm[valid_p] == as.character(perm_labels[valid_p]))
   }
-  valid_p <- !is.na(preds_perm)
-  perm_acc_logistic[p] <- mean(preds_perm[valid_p] == as.character(perm_labels[valid_p]))
-}
-
-perm_p_logistic <- (sum(perm_acc_logistic >= acc_logistic) + 1) / (N_PERM_ENDO + 1)
-perm_p_rf <- NA_real_  # RF permutation is expensive; logistic suffices
-
-message("  Observed logistic accuracy: ", round(acc_logistic * 100, 1), "%")
-message("  Permutation null (mean):    ", round(mean(perm_acc_logistic) * 100, 1), "%")
-message("  Permutation p-value:        ", signif(perm_p_logistic, 4))
-
-# Permutation distribution
-print(
-  ggplot(data.frame(Accuracy = perm_acc_logistic * 100), aes(x = Accuracy)) +
-    geom_histogram(bins = 40, fill = "grey70", color = "grey40") +
-    geom_vline(xintercept = acc_logistic * 100, color = "red",
-               linewidth = 1, linetype = "solid") +
-    geom_vline(xintercept = acc_rf * 100, color = "blue",
-               linewidth = 1, linetype = "dashed") +
-    annotate("text", x = acc_logistic * 100, y = Inf,
-             label = paste0("Logistic: ", round(acc_logistic * 100, 1),
-                            "%\np = ", signif(perm_p_logistic, 3)),
-             hjust = -0.1, vjust = 2, color = "red", size = 3.5) +
-    annotate("text", x = acc_rf * 100, y = Inf,
-             label = paste0("RF: ", round(acc_rf * 100, 1), "%"),
-             hjust = -0.1, vjust = 4, color = "blue", size = 3.5) +
-    theme_minimal() +
-    labs(title = paste0("Permutation test (", N_PERM_ENDO,
-                        " permutations): endocrine phenotype prediction"),
-         x = "LOO-CV accuracy (%)", y = "Count")
-)
-
+  
+  perm_p_logistic <- (sum(perm_acc_logistic >= acc_logistic) + 1) / (N_PERM_ENDO + 1)
+  perm_p_rf <- NA_real_  # RF permutation is expensive; logistic suffices
+  
+  message("  Observed logistic accuracy: ", round(acc_logistic * 100, 1), "%")
+  message("  Permutation null (mean):    ", round(mean(perm_acc_logistic) * 100, 1), "%")
+  message("  Permutation p-value:        ", signif(perm_p_logistic, 4))
+  
+  # Permutation distribution
+  print(
+    ggplot(data.frame(Accuracy = perm_acc_logistic * 100), aes(x = Accuracy)) +
+      geom_histogram(bins = 40, fill = "grey70", color = "grey40") +
+      geom_vline(xintercept = acc_logistic * 100, color = "red",
+                 linewidth = 1, linetype = "solid") +
+      geom_vline(xintercept = acc_rf * 100, color = "blue",
+                 linewidth = 1, linetype = "dashed") +
+      annotate("text", x = acc_logistic * 100, y = Inf,
+               label = paste0("Logistic: ", round(acc_logistic * 100, 1),
+                              "%\np = ", signif(perm_p_logistic, 3)),
+               hjust = -0.1, vjust = 2, color = "red", size = 3.5) +
+      annotate("text", x = acc_rf * 100, y = Inf,
+               label = paste0("RF: ", round(acc_rf * 100, 1), "%"),
+               hjust = -0.1, vjust = 4, color = "blue", size = 3.5) +
+      theme_minimal() +
+      labs(title = paste0("Permutation test (", N_PERM_ENDO,
+                          " permutations): endocrine phenotype prediction"),
+           x = "LOO-CV accuracy (%)", y = "Count")
+  )
+  
 } # end RUN_PERM_TEST else block (FIX 5)
 
 
@@ -13918,3 +13918,565 @@ message("   hypotheses; if unsupported, the phenotype is activity-level/post-")
 message("   translational and should be flagged as a limitation, not over-claimed.")
 message("6. RATIOS are exploratory only (expert: 'nur Relativaussagen'). Primary")
 message("   predictors are individual enzymes and additive axis scores.")
+
+# ##########################################################################
+# ##                                                                      ##
+# ##   SECTION 11 — DLK1-CENTRIC ANALYSES                                 ##
+# ##                                                                      ##
+# ##   Rationale (literature anchors):                                    ##
+# ##   - Sun et al., Nat Commun 2025 (s41467-025-60649-w): DLK1 is a      ##
+# ##     surface antigen highly expressed in ACC; it SUPPRESSES NOTCH1,   ##
+# ##     thereby MAINTAINING ABCB1 (P-gp) and driving ADC/chemo-          ##
+# ##     resistance. DLK1 loss -> NOTCH1 up -> ABCB1 down -> chemo-       ##
+# ##     sensitisation. Also: DLK1 regulates SYP (synaptophysin) via      ##
+# ##     NOTCH1 (NE<->non-NE plasticity).                                 ##
+# ##   - Mariniello et al., Cancer Commun 2025 (cac2.70012): DLK1 marks   ##
+# ##     an adrenocortical stem/progenitor program, predicts malignancy/  ##
+# ##     progression, and DLK1+ regions are MORE steroidogenic (higher    ##
+# ##     cholesterol-synthesis gene load) despite the "stem" label.       ##
+# ##   - Fincke/Claus et al. (pACT Short Report): DLK1 is uniform & high  ##
+# ##     across pediatric ACT; nominates DLK1-ABCB1 co-expression as a    ##
+# ##     resistance node for pediatric DLK1-directed ADC translation.     ##
+# ##                                                                      ##
+# ##   What the BULK PROTEOME can / cannot test:                          ##
+# ##   - CAN: bulk DLK1 abundance landscape, co-abundance with the Notch/ ##
+# ##     ABCB1/SYP axis, DLK1xABCB1 quadrant ("pseudo-subpopulation"),    ##
+# ##     DLK1<->steroidogenic-load, DLK1<->fetal/progenitor identity,     ##
+# ##     clinical association, and a genome-wide DLK1 co-expression /GO    ##
+# ##     program.                                                         ##
+# ##   - CANNOT (flag as limitation): serum/soluble cleaved DLK1, and     ##
+# ##     true single-cell DLK1+ABCB1+ vs DLK1+ABCD1+ subpopulations.      ##
+# ##     The quadrant in 11.3 is a bulk proxy, "consistent with" only.    ##
+# ##                                                                      ##
+# ##   NA-handling policy (per user decision): the section PROCEEDS even   ##
+# ##   if DLK1 is poorly detected (MS dropout of low-abundance surface    ##
+# ##   proteins is common). Each sub-block guards against zero usable     ##
+# ##   rows and emits a message rather than aborting.                     ##
+# ##                                                                      ##
+# ##   Reuses existing objects/helpers: expr_log2_t, z_score_normalized_  ##
+# ##   data, pheno_t, surv_df, Cluster_CCP, Dx3, cluster_pal,             ##
+# ##   GROUP_COLORS_TN, pick_best_row_per_symbol(), score_markers(),      ##
+# ##   protein_annot_filt, STEROID_MODULES, EXPERT_SIGNATURE,             ##
+# ##   run_enrichGO(), iddf (Section 10.9 identity scores).               ##
+# ##                                                                      ##
+# ##########################################################################
+
+message("\n\n==================================================================")
+message("  SECTION 11 — DLK1-CENTRIC ANALYSES")
+message("==================================================================")
+
+# ---- 11.0  Setup, gene panel, and helper ----------------------------------
+
+SEC11_DIR <- file.path(OUTDIR, "Section11_DLK1")
+dir.create(SEC11_DIR, showWarnings = FALSE, recursive = TRUE)
+
+# Notch axis + transporters + NE marker. ABCD1 included only to mirror the
+# Short Report's DLK1+ABCD1+ proteomic shadow (peroxisomal lipid program).
+DLK1_PANEL <- c(
+  "DLK1",                                  # principal marker
+  "NOTCH1", "JAG1", "JAG2", "DLL1", "DLL3", "DLL4",  # Notch axis
+  "ABCB1", "ABCC1", "ABCG2", "ABCD1",      # efflux / peroxisomal transporter
+  "SYP",                                   # synaptophysin (NE marker, NOTCH1-regulated)
+  "IGF2"                                   # fetal/progenitor co-marker (pairs with DLK1)
+)
+
+# Directional predictions from the two papers, used to annotate concordance.
+# Sign = expected sign of Pearson r WITH DLK1.
+DLK1_PRED_SIGN <- c(
+  NOTCH1 = -1,   # DLK1 suppresses NOTCH1 (Sun)
+  ABCB1  = +1,   # DLK1 maintains ABCB1 (Sun)
+  SYP    = +1,   # DLK1 -> (low NOTCH1) -> SYP retained (Sun)
+  IGF2   = +1    # shared fetal/progenitor program (Mariniello)
+)
+
+# Use the tumor-only matrices to mirror the rest of Section 10.
+# z_score_normalized_data is full-cohort (tumor+normal); subset to tumor for
+# within-tumor correlations, but keep full for the T-vs-N contrast in 11.1.
+dlk1_mat_full <- z_score_normalized_data
+dlk1_ids_full <- colnames(dlk1_mat_full)
+tumor_cols    <- intersect(pheno_t$.sample_id, dlk1_ids_full)
+dlk1_mat_tum  <- dlk1_mat_full[, tumor_cols, drop = FALSE]
+
+# Resolve best proteomic row per panel gene (variance-based, existing helper).
+dlk1_sel <- pick_best_row_per_symbol(DLK1_PANEL, dlk1_mat_full, protein_annot_filt)
+dlk1_detected <- names(dlk1_sel)
+message("  DLK1 panel detected in proteome: ",
+        length(dlk1_detected), "/", length(DLK1_PANEL),
+        " (", paste(dlk1_detected, collapse = ", "), ")")
+if (!("DLK1" %in% dlk1_detected)) {
+  message("  NOTE: DLK1 itself was NOT robustly detected. Per analysis policy ",
+          "the section proceeds; DLK1-dependent panels will soft-skip.")
+}
+
+# Convenience: per-sample abundance vector for one symbol (NA vector if absent).
+dlk1_vec_of <- function(sym, mat = dlk1_mat_full) {
+  pid <- dlk1_sel[sym]
+  if (is.na(pid) || !(pid %in% rownames(mat))) {
+    return(setNames(rep(NA_real_, ncol(mat)), colnames(mat)))
+  }
+  setNames(as.numeric(mat[pid, ]), colnames(mat))
+}
+
+DLK1_OK <- "DLK1" %in% dlk1_detected   # master guard for DLK1-dependent panels
+
+
+# ---- 11.1  DLK1 abundance landscape ---------------------------------------
+# Tests the Short Report claim that DLK1 is uniform & high. Three views:
+#   (a) tumor vs normal, (b) across proteome clusters, (c) across Dx3.
+# Plus a "uniformity" readout (CV + ranked abundance vs other Notch ligands).
+
+message("\n---- 11.1  DLK1 abundance landscape ----")
+
+if (DLK1_OK) {
+  dlk1_v <- dlk1_vec_of("DLK1")
+  
+  abund_df <- tibble::tibble(
+    Sample = names(dlk1_v),
+    DLK1   = dlk1_v
+  ) %>%
+    dplyr::left_join(pheno_a %>% dplyr::select(.sample_id, Group),
+                     by = c("Sample" = ".sample_id")) %>%
+    dplyr::left_join(pheno_t %>% dplyr::select(.sample_id, Cluster_CCP, Dx3),
+                     by = c("Sample" = ".sample_id"))
+  
+  # (a) Tumor vs normal
+  df_tn <- abund_df %>% dplyr::filter(!is.na(Group), !is.na(DLK1))
+  if (dplyr::n_distinct(df_tn$Group) >= 2) {
+    wp_tn <- tryCatch(
+      wilcox.test(DLK1 ~ Group, data = df_tn)$p.value, error = function(e) NA_real_)
+    print(ggplot(df_tn, aes(x = Group, y = DLK1, color = Group)) +
+            geom_violin(fill = NA, alpha = 0.5) +
+            geom_jitter(width = 0.12, size = 2, alpha = 0.6) +
+            scale_color_manual(values = GROUP_COLORS_TN, drop = FALSE) +
+            theme_minimal() + theme(legend.position = "none") +
+            labs(title = paste0("DLK1 abundance: tumor vs normal (Wilcoxon p=",
+                                signif(wp_tn, 2), ")"),
+                 x = "", y = "DLK1 (z-score)"))
+  }
+  
+  # (b) Across proteome clusters
+  df_cl <- abund_df %>% dplyr::filter(!is.na(Cluster_CCP), !is.na(DLK1))
+  if (nrow(df_cl) > 0 && dplyr::n_distinct(df_cl$Cluster_CCP) >= 2) {
+    kw_cl <- tryCatch(
+      kruskal.test(DLK1 ~ Cluster_CCP, data = df_cl)$p.value, error = function(e) NA_real_)
+    print(ggplot(df_cl, aes(x = Cluster_CCP, y = DLK1, fill = Cluster_CCP)) +
+            geom_violin(alpha = 0.4) +
+            geom_jitter(width = 0.12, size = 1.6, alpha = 0.6) +
+            scale_fill_manual(values = cluster_pal) +
+            theme_minimal() + theme(legend.position = "none") +
+            labs(title = paste0("DLK1 across proteome clusters (Kruskal p=",
+                                signif(kw_cl, 2), ")"),
+                 x = "", y = "DLK1 (z-score)"))
+  }
+  
+  # (c) Across Dx3 (ACC/ACA/ACX)
+  df_dx <- abund_df %>% dplyr::filter(!is.na(Dx3), !is.na(DLK1))
+  if (nrow(df_dx) > 0 && dplyr::n_distinct(df_dx$Dx3) >= 2) {
+    kw_dx <- tryCatch(
+      kruskal.test(DLK1 ~ Dx3, data = df_dx)$p.value, error = function(e) NA_real_)
+    print(ggplot(df_dx, aes(x = Dx3, y = DLK1, fill = Dx3)) +
+            geom_violin(alpha = 0.4) +
+            geom_jitter(width = 0.12, size = 1.8, alpha = 0.7) +
+            theme_minimal() + theme(legend.position = "none") +
+            labs(title = paste0("DLK1 by diagnosis (Kruskal p=",
+                                signif(kw_dx, 2), ")"),
+                 x = "", y = "DLK1 (z-score)"))
+  }
+  
+  # (d) Uniformity / ubiquity readout: CV on the LOG2 (tumor) scale + rank vs
+  # other detected Notch ligands. CV on z-scores is meaningless, so use log2.
+  notch_ligands <- intersect(c("DLK1","DLL1","DLL3","DLL4","JAG1","JAG2"),
+                             dlk1_detected)
+  lig_sel <- pick_best_row_per_symbol(notch_ligands, expr_log2_t, protein_annot_filt)
+  if (length(lig_sel) >= 1) {
+    lig_stats <- lapply(names(lig_sel), function(sym) {
+      v <- as.numeric(expr_log2_t[lig_sel[sym], ])
+      tibble::tibble(
+        Gene       = sym,
+        mean_log2  = mean(v, na.rm = TRUE),
+        sd_log2    = sd(v,   na.rm = TRUE),
+        CV_pct     = 100 * sd(v, na.rm = TRUE) / mean(v, na.rm = TRUE),
+        pct_detected = 100 * mean(is.finite(v)))
+    }) %>% dplyr::bind_rows() %>% dplyr::arrange(dplyr::desc(mean_log2))
+    write.csv(lig_stats, file.path(SEC11_DIR, "11.1_notch_ligand_abundance_stats.csv"),
+              row.names = FALSE)
+    message("  Notch-ligand abundance ranking (mean log2, tumor):")
+    print(lig_stats)
+    
+    print(ggplot(lig_stats, aes(x = reorder(Gene, mean_log2), y = mean_log2)) +
+            geom_col(fill = "grey60") +
+            geom_errorbar(aes(ymin = mean_log2 - sd_log2, ymax = mean_log2 + sd_log2),
+                          width = 0.3) +
+            coord_flip() + theme_minimal() +
+            labs(title = "Notch-ligand abundance in pACT (mean ± SD, log2)",
+                 subtitle = "Tests 'DLK1 uniform & high' (Short Report Fig.1a)",
+                 x = "", y = "Mean abundance (log2)"))
+  }
+} else {
+  message("  Skip 11.1 plots: DLK1 not detected.")
+}
+
+
+# ---- 11.2  DLK1 vs the Notch / ABCB1 / SYP axis (core mechanism) -----------
+# Correlation matrix across the detected panel (within tumors), plus the
+# mechanistically key scatters with the PREDICTED sign annotated so that
+# concordance vs discordance with Sun/Mariniello is visible at a glance.
+
+message("\n---- 11.2  DLK1 vs Notch / ABCB1 / SYP axis ----")
+
+# Build a tumor-sample x gene abundance matrix for all detected panel genes.
+panel_for_cor <- dlk1_detected
+if (length(panel_for_cor) >= 2) {
+  cor_mat_input <- sapply(panel_for_cor, function(sym) dlk1_vec_of(sym, dlk1_mat_tum))
+  # rows = tumor samples, cols = genes
+  cor_mat_input <- cor_mat_input[, colSums(is.finite(cor_mat_input)) >= 3, drop = FALSE]
+  
+  if (ncol(cor_mat_input) >= 2) {
+    cmat <- cor(cor_mat_input, use = "pairwise.complete.obs", method = "pearson")
+    
+    # Long form for ggplot heatmap
+    cmat_long <- as.data.frame(as.table(cmat))
+    colnames(cmat_long) <- c("GeneA", "GeneB", "r")
+    print(ggplot(cmat_long, aes(GeneA, GeneB, fill = r)) +
+            geom_tile(color = "white") +
+            geom_text(aes(label = sprintf("%.2f", r)), size = 2.6) +
+            scale_fill_gradient2(low = "steelblue", mid = "white", high = "firebrick",
+                                 midpoint = 0, limits = c(-1, 1)) +
+            theme_minimal() +
+            theme(axis.text.x = element_text(angle = 45, hjust = 1)) +
+            labs(title = "DLK1 panel co-abundance (Pearson r, tumors)",
+                 x = "", y = "", fill = "r"))
+    write.csv(cmat, file.path(SEC11_DIR, "11.2_DLK1_panel_correlation.csv"))
+    
+    # Key directional scatters vs DLK1 with predicted-sign annotation.
+    if (DLK1_OK) {
+      dlk1_tv <- dlk1_vec_of("DLK1", dlk1_mat_tum)
+      partners <- intersect(names(DLK1_PRED_SIGN), colnames(cor_mat_input))
+      cor_summary <- lapply(partners, function(sym) {
+        yv <- dlk1_vec_of(sym, dlk1_mat_tum)
+        ok <- is.finite(dlk1_tv) & is.finite(yv)
+        if (sum(ok) < 4) return(NULL)
+        ct <- suppressWarnings(cor.test(dlk1_tv[ok], yv[ok]))
+        obs_sign <- sign(ct$estimate)
+        tibble::tibble(
+          Partner   = sym,
+          r         = unname(ct$estimate),
+          p         = ct$p.value,
+          pred_sign = DLK1_PRED_SIGN[[sym]],
+          concordant = obs_sign == sign(DLK1_PRED_SIGN[[sym]]))
+      }) %>% dplyr::bind_rows()
+      
+      if (nrow(cor_summary) > 0) {
+        write.csv(cor_summary, file.path(SEC11_DIR, "11.2_DLK1_axis_predicted_vs_observed.csv"),
+                  row.names = FALSE)
+        message("  DLK1 axis — predicted vs observed correlation sign:")
+        print(cor_summary)
+        
+        sc_df <- lapply(partners, function(sym) {
+          yv <- dlk1_vec_of(sym, dlk1_mat_tum)
+          tibble::tibble(Sample = names(dlk1_tv), DLK1 = dlk1_tv,
+                         Partner = sym, Value = yv)
+        }) %>% dplyr::bind_rows() %>%
+          dplyr::filter(is.finite(DLK1), is.finite(Value)) %>%
+          dplyr::left_join(cor_summary %>%
+                             dplyr::mutate(lab = paste0(Partner, " (r=", round(r,2),
+                                                        ", pred ", ifelse(pred_sign>0,"+","-"),
+                                                        ", ", ifelse(concordant,"concordant","DISCORDANT"),
+                                                        ")")) %>%
+                             dplyr::select(Partner, lab),
+                           by = "Partner")
+        
+        print(ggplot(sc_df, aes(x = DLK1, y = Value)) +
+                geom_point(size = 1.8, alpha = 0.6) +
+                geom_smooth(method = "lm", se = FALSE, linewidth = 0.6, color = "firebrick") +
+                facet_wrap(~ lab, scales = "free_y") +
+                theme_minimal() +
+                labs(title = "DLK1 vs Notch/ABCB1/SYP axis (tumors)",
+                     subtitle = "Predicted signs: NOTCH1(-), ABCB1(+), SYP(+), IGF2(+)  [Sun/Mariniello 2025]",
+                     x = "DLK1 (z-score)", y = "Partner (z-score)"))
+      }
+    }
+  } else message("  Skip 11.2: <2 panel genes with enough finite values.")
+} else message("  Skip 11.2: <2 panel genes detected.")
+
+
+# ---- 11.3  DLK1 x ABCB1 chemoresistance quadrant (bulk proxy) --------------
+# Proteomic shadow of Sun et al.'s DLK1+ABCB1+ resistance subset and the
+# Short Report's DLK1+ABCB1+ population. Bulk, so "consistent with" only.
+# DLK1-hi/ABCB1-hi  = resistance-prone; DLK1+/ABCB1-lo = ADC-favorable.
+
+message("\n---- 11.3  DLK1 x ABCB1 chemoresistance quadrant ----")
+
+if (DLK1_OK && "ABCB1" %in% dlk1_detected) {
+  dlk1_q <- dlk1_vec_of("DLK1", dlk1_mat_tum)
+  abcb1_q <- dlk1_vec_of("ABCB1", dlk1_mat_tum)
+  qdf <- tibble::tibble(Sample = names(dlk1_q), DLK1 = dlk1_q, ABCB1 = abcb1_q) %>%
+    dplyr::filter(is.finite(DLK1), is.finite(ABCB1))
+  
+  if (nrow(qdf) >= 6) {
+    # Median split on z-scores (0 is approx. cohort median for z; use empirical
+    # median to be robust to the tumor-only subset).
+    d_cut <- median(qdf$DLK1,  na.rm = TRUE)
+    a_cut <- median(qdf$ABCB1, na.rm = TRUE)
+    qdf <- qdf %>%
+      dplyr::mutate(
+        Quadrant = dplyr::case_when(
+          DLK1 >= d_cut & ABCB1 >= a_cut ~ "DLK1-hi / ABCB1-hi (resistance-prone)",
+          DLK1 >= d_cut & ABCB1 <  a_cut ~ "DLK1-hi / ABCB1-lo (ADC-favorable)",
+          DLK1 <  d_cut & ABCB1 >= a_cut ~ "DLK1-lo / ABCB1-hi",
+          TRUE                            ~ "DLK1-lo / ABCB1-lo"))
+    qcount <- qdf %>% dplyr::count(Quadrant)
+    write.csv(qdf,    file.path(SEC11_DIR, "11.3_DLK1_ABCB1_quadrant_samples.csv"), row.names = FALSE)
+    write.csv(qcount, file.path(SEC11_DIR, "11.3_DLK1_ABCB1_quadrant_counts.csv"), row.names = FALSE)
+    message("  DLK1 x ABCB1 quadrant counts:")
+    print(qcount)
+    
+    rr <- suppressWarnings(cor(qdf$DLK1, qdf$ABCB1, use = "complete.obs"))
+    print(ggplot(qdf, aes(x = DLK1, y = ABCB1, color = Quadrant)) +
+            geom_hline(yintercept = a_cut, linetype = "dashed", color = "grey60") +
+            geom_vline(xintercept = d_cut, linetype = "dashed", color = "grey60") +
+            geom_point(size = 2.4, alpha = 0.8) +
+            theme_minimal() + theme(legend.position = "bottom") +
+            guides(color = guide_legend(nrow = 2)) +
+            labs(title = paste0("DLK1 x ABCB1 quadrant (bulk proxy; r=", round(rr, 2), ")"),
+                 subtitle = "Proteomic shadow of Sun et al. DLK1+ABCB1+ resistance subset",
+                 x = "DLK1 (z-score)", y = "ABCB1 (z-score)"))
+  } else message("  Skip 11.3: <6 tumors with both DLK1 & ABCB1.")
+} else message("  Skip 11.3: need both DLK1 and ABCB1 detected.")
+
+
+# ---- 11.4  DLK1 vs steroidogenic load -------------------------------------
+# Mariniello: DLK1+ regions are MORE steroidogenic. Test whether DLK1-hi
+# tumors carry higher cholesterol-supply load and higher EXPERT_SIGNATURE
+# (directional steroidogenic-rewiring) score.
+
+message("\n---- 11.4  DLK1 vs steroidogenic load ----")
+
+if (DLK1_OK) {
+  dlk1_s <- dlk1_vec_of("DLK1", dlk1_mat_tum)
+  
+  # Cholesterol-supply module score (existing helper + module def).
+  chol_score <- score_markers(STEROID_MODULES$Cholesterol_supply,
+                              dlk1_mat_tum, protein_annot_filt, min_k = 2)
+  names(chol_score) <- colnames(dlk1_mat_tum)
+  
+  # EXPERT_SIGNATURE directional score: mean of (sign * z) over detected genes.
+  # Guard: EXPERT_SIGNATURE is created in 10.23.10; soft-skip if 10 wasn't run.
+  es_sel <- if (exists("EXPERT_SIGNATURE")) {
+    pick_best_row_per_symbol(names(EXPERT_SIGNATURE), dlk1_mat_tum, protein_annot_filt)
+  } else {
+    message("  (EXPERT_SIGNATURE not found - run Section 10.23.10 first; ",
+            "expert-signature score skipped.)")
+    setNames(character(0), character(0))
+  }
+  if (length(es_sel) >= 3) {
+    es_signed <- sapply(names(es_sel), function(sym) {
+      EXPERT_SIGNATURE[[sym]] * as.numeric(dlk1_mat_tum[es_sel[sym], ])
+    })
+    es_score <- rowMeans(es_signed, na.rm = TRUE)
+    names(es_score) <- colnames(dlk1_mat_tum)
+  } else {
+    es_score <- setNames(rep(NA_real_, ncol(dlk1_mat_tum)), colnames(dlk1_mat_tum))
+  }
+  
+  steroid_load_df <- tibble::tibble(
+    Sample          = names(dlk1_s),
+    DLK1            = dlk1_s,
+    Cholesterol_supply = chol_score[names(dlk1_s)],
+    Expert_signature   = es_score[names(dlk1_s)]) %>%
+    tidyr::pivot_longer(c(Cholesterol_supply, Expert_signature),
+                        names_to = "Score", values_to = "Value") %>%
+    dplyr::filter(is.finite(DLK1), is.finite(Value))
+  
+  if (nrow(steroid_load_df) > 0) {
+    lab_df <- steroid_load_df %>%
+      dplyr::group_by(Score) %>%
+      dplyr::summarise(
+        r = suppressWarnings(cor(DLK1, Value, use = "complete.obs")),
+        p = tryCatch(cor.test(DLK1, Value)$p.value, error = function(e) NA_real_),
+        .groups = "drop") %>%
+      dplyr::mutate(lab = paste0(Score, " (r=", round(r, 2), ", p=", signif(p, 2), ")"))
+    write.csv(lab_df, file.path(SEC11_DIR, "11.4_DLK1_vs_steroid_load.csv"), row.names = FALSE)
+    message("  DLK1 vs steroidogenic load:")
+    print(lab_df)
+    
+    steroid_load_df <- steroid_load_df %>% dplyr::left_join(lab_df %>% dplyr::select(Score, lab), by = "Score")
+    print(ggplot(steroid_load_df, aes(x = DLK1, y = Value)) +
+            geom_point(size = 1.9, alpha = 0.6) +
+            geom_smooth(method = "lm", se = FALSE, linewidth = 0.6, color = "firebrick") +
+            facet_wrap(~ lab, scales = "free_y") +
+            theme_minimal() +
+            labs(title = "DLK1 vs steroidogenic load (tumors)",
+                 subtitle = "Mariniello 2025: DLK1+ regions are more steroidogenic",
+                 x = "DLK1 (z-score)", y = "Module score"))
+  } else message("  Skip 11.4: no finite DLK1/steroid-load pairs.")
+} else message("  Skip 11.4: DLK1 not detected.")
+
+
+# ---- 11.5  DLK1 vs fetal / progenitor identity ----------------------------
+# Uses the Section 10.9 identity scores (iddf) if available. Tests the
+# "progenitor-like state" framing directly in this cohort.
+
+message("\n---- 11.5  DLK1 vs fetal/progenitor identity ----")
+
+if (DLK1_OK && exists("iddf")) {
+  fetal_col <- intersect(c("Fetal_adrenal", "Fetal", "Fetal_zone"), colnames(iddf))
+  if (length(fetal_col) >= 1) {
+    fcol <- fetal_col[1]
+    dlk1_i <- dlk1_vec_of("DLK1", dlk1_mat_full)
+    idf <- iddf %>%
+      dplyr::mutate(DLK1 = dlk1_i[Sample]) %>%
+      dplyr::filter(is.finite(DLK1), is.finite(.data[[fcol]]))
+    if (nrow(idf) >= 4) {
+      ri <- suppressWarnings(cor(idf$DLK1, idf[[fcol]], use = "complete.obs"))
+      pi <- tryCatch(cor.test(idf$DLK1, idf[[fcol]])$p.value, error = function(e) NA_real_)
+      message("  DLK1 vs ", fcol, ": r=", round(ri, 2), ", p=", signif(pi, 2))
+      print(ggplot(idf, aes(x = DLK1, y = .data[[fcol]])) +
+              geom_point(size = 2, alpha = 0.6) +
+              geom_smooth(method = "lm", se = FALSE, linewidth = 0.6, color = "firebrick") +
+              theme_minimal() +
+              labs(title = paste0("DLK1 vs ", fcol, " identity (r=", round(ri, 2), ")"),
+                   subtitle = "Progenitor-like program (DLK1/PREF1 literature)",
+                   x = "DLK1 (z-score)", y = paste0(fcol, " score")))
+      write.csv(idf %>% dplyr::select(Sample, DLK1, dplyr::all_of(fcol)),
+                file.path(SEC11_DIR, "11.5_DLK1_vs_fetal_identity.csv"), row.names = FALSE)
+    } else message("  Skip 11.5: <4 samples with DLK1 + fetal score.")
+  } else message("  Skip 11.5: no fetal identity column in iddf.")
+} else message("  Skip 11.5: DLK1 not detected or iddf (10.9) unavailable.")
+
+
+# ---- 11.6  DLK1 clinical association ---------------------------------------
+# DLK1-high vs -low survival (median split) via the existing surv_df idiom.
+# Caveat: pediatric ACT prognosis differs from adult ACC; likely underpowered.
+
+message("\n---- 11.6  DLK1 clinical association ----")
+
+if (DLK1_OK && exists("surv_df")) {
+  dlk1_c <- dlk1_vec_of("DLK1", dlk1_mat_full)
+  surv_dlk1 <- surv_df %>%
+    dplyr::mutate(DLK1 = dlk1_c[.sample_id]) %>%
+    dplyr::filter(is.finite(OS_months_num), OS_months_num > 0,
+                  is.finite(Death_num), is.finite(DLK1))
+  
+  if (nrow(surv_dlk1) >= 10) {
+    d_med <- median(surv_dlk1$DLK1, na.rm = TRUE)
+    surv_dlk1 <- surv_dlk1 %>%
+      dplyr::mutate(DLK1_grp = ifelse(DLK1 >= d_med, "DLK1-high", "DLK1-low"))
+    if (dplyr::n_distinct(surv_dlk1$DLK1_grp) == 2) {
+      sv <- Surv(time = surv_dlk1$OS_months_num, event = surv_dlk1$Death_num)
+      lr <- survdiff(sv ~ DLK1_grp, data = surv_dlk1)
+      lp <- 1 - pchisq(lr$chisq, df = 1)
+      message("  DLK1-high vs -low OS log-rank p = ", signif(lp, 3),
+              " (n = ", nrow(surv_dlk1), ")")
+      fit <- survfit(sv ~ DLK1_grp, data = surv_dlk1)
+      print(ggsurvplot(fit, data = surv_dlk1, pval = TRUE, risk.table = TRUE,
+                       palette = c("firebrick", "steelblue"),
+                       title = "Overall survival by DLK1 (median split)",
+                       xlab = "Months", ggtheme = theme_minimal()))
+      
+      # Continuous Cox (per 1 SD DLK1), if enough events.
+      if (sum(surv_dlk1$Death_num) >= 5) {
+        cox <- tryCatch(coxph(sv ~ scale(DLK1), data = surv_dlk1), error = function(e) NULL)
+        if (!is.null(cox)) {
+          cs <- summary(cox)
+          message("  Cox OS, DLK1 per 1 SD: HR=", round(cs$conf.int[1, 1], 2),
+                  " (95% CI ", round(cs$conf.int[1, 3], 2), "-",
+                  round(cs$conf.int[1, 4], 2), "), p=", signif(cs$coefficients[1, 5], 3))
+        }
+      }
+      write.csv(surv_dlk1 %>% dplyr::select(.sample_id, DLK1, DLK1_grp, OS_months_num, Death_num),
+                file.path(SEC11_DIR, "11.6_DLK1_survival.csv"), row.names = FALSE)
+    } else message("  Skip 11.6 KM: only one DLK1 group after split.")
+  } else message("  Skip 11.6: <10 samples with OS + DLK1 (underpowered).")
+} else message("  Skip 11.6: DLK1 not detected or surv_df unavailable.")
+
+
+# ---- 11.7  Genome-wide DLK1 co-expression program + GO --------------------
+# Unbiased: correlate every protein with DLK1 across tumors, rank, then run
+# ORA (existing run_enrichGO) on the top positively / negatively correlated
+# proteins. This is the "what travels with DLK1 in pACT" analysis.
+
+message("\n---- 11.7  Genome-wide DLK1 co-expression + GO ----")
+
+if (DLK1_OK) {
+  dlk1_pid <- dlk1_sel["DLK1"]
+  dlk1_g   <- as.numeric(dlk1_mat_tum[dlk1_pid, ])
+  
+  # Correlate against all proteins with enough finite values.
+  keep_rows <- rownames(dlk1_mat_tum)[
+    rowSums(is.finite(dlk1_mat_tum)) >= max(5, 0.5 * ncol(dlk1_mat_tum))]
+  keep_rows <- setdiff(keep_rows, dlk1_pid)
+  
+  cor_vals <- apply(dlk1_mat_tum[keep_rows, , drop = FALSE], 1, function(x) {
+    ok <- is.finite(x) & is.finite(dlk1_g)
+    if (sum(ok) < 5) return(NA_real_)
+    suppressWarnings(cor(x[ok], dlk1_g[ok]))
+  })
+  
+  cor_tbl <- tibble::tibble(ProteinID = names(cor_vals), r = as.numeric(cor_vals)) %>%
+    dplyr::filter(is.finite(r)) %>%
+    dplyr::left_join(protein_annot_filt, by = "ProteinID") %>%
+    dplyr::mutate(SYMBOL = as.character(SYMBOL)) %>%
+    dplyr::filter(!is.na(SYMBOL), SYMBOL != "", SYMBOL != "UNKNOWN") %>%
+    dplyr::arrange(dplyr::desc(r))
+  write.csv(cor_tbl, file.path(SEC11_DIR, "11.7_DLK1_coexpression_ranked.csv"), row.names = FALSE)
+  message("  Correlated ", nrow(cor_tbl), " proteins with DLK1.")
+  
+  if (nrow(cor_tbl) >= 50) {
+    # Top / bottom correlated symbols for ORA.
+    top_n <- min(150, floor(nrow(cor_tbl) * 0.1))
+    up_syms   <- head(cor_tbl$SYMBOL, top_n)
+    down_syms <- tail(cor_tbl$SYMBOL, top_n)
+    universe  <- unique(cor_tbl$SYMBOL)
+    
+    # Barplot of the strongest co-expressed proteins (top + bottom 15).
+    show_tbl <- dplyr::bind_rows(head(cor_tbl, 15), tail(cor_tbl, 15)) %>%
+      dplyr::mutate(Direction = ifelse(r > 0, "Positively correlated", "Negatively correlated"))
+    print(ggplot(show_tbl, aes(x = reorder(SYMBOL, r), y = r, fill = Direction)) +
+            geom_col() + coord_flip() +
+            scale_fill_manual(values = c("Positively correlated" = "firebrick",
+                                         "Negatively correlated" = "steelblue")) +
+            theme_minimal() +
+            labs(title = "Top proteins co-/anti-correlated with DLK1 (tumors)",
+                 x = "", y = "Pearson r with DLK1"))
+    
+    # GO ORA on each tail (reuses existing helper; needs clusterProfiler loaded).
+    go_dlk1_up <- tryCatch(run_enrichGO(up_syms, universe, ont = "BP"),
+                           error = function(e) { message("  enrichGO(up) failed: ", conditionMessage(e)); NULL })
+    go_dlk1_dn <- tryCatch(run_enrichGO(down_syms, universe, ont = "BP"),
+                           error = function(e) { message("  enrichGO(down) failed: ", conditionMessage(e)); NULL })
+    
+    if (!is.null(go_dlk1_up) && nrow(as.data.frame(go_dlk1_up)) > 0) {
+      write.csv(as.data.frame(go_dlk1_up),
+                file.path(SEC11_DIR, "11.7_GO_BP_DLK1_positive.csv"), row.names = FALSE)
+      print(dotplot(go_dlk1_up, showCategory = 20) +
+              ggtitle("GO BP — DLK1 positively correlated program"))
+    } else message("  No significant GO BP for DLK1-positive program.")
+    
+    if (!is.null(go_dlk1_dn) && nrow(as.data.frame(go_dlk1_dn)) > 0) {
+      write.csv(as.data.frame(go_dlk1_dn),
+                file.path(SEC11_DIR, "11.7_GO_BP_DLK1_negative.csv"), row.names = FALSE)
+      print(dotplot(go_dlk1_dn, showCategory = 20) +
+              ggtitle("GO BP — DLK1 negatively correlated program"))
+    } else message("  No significant GO BP for DLK1-negative program.")
+  } else message("  Skip 11.7 GO: <50 correlated proteins.")
+} else message("  Skip 11.7: DLK1 not detected.")
+
+
+# ---- 11.8  Section 11 summary ---------------------------------------------
+message("\n---- 11.8  DLK1 section summary ----")
+message("  11.1 Abundance landscape (T-vs-N, cluster, Dx3, ubiquity ranking)")
+message("  11.2 Notch/ABCB1/SYP co-abundance + predicted-vs-observed signs")
+message("  11.3 DLK1 x ABCB1 quadrant (bulk proxy for resistance subset)")
+message("  11.4 DLK1 vs steroidogenic load (cholesterol supply + expert sig)")
+message("  11.5 DLK1 vs fetal/progenitor identity (10.9 scores)")
+message("  11.6 DLK1 clinical association (median-split KM + continuous Cox)")
+message("  11.7 Genome-wide DLK1 co-expression + GO ORA")
+message("\n  Interpretation anchors:")
+message("   - Expected (Sun 2025): DLK1<->NOTCH1 negative; DLK1<->ABCB1 positive;")
+message("     DLK1<->SYP positive. Discordance => pediatric divergence or bulk dilution.")
+message("   - Expected (Mariniello 2025): DLK1<->steroidogenic load positive.")
+message("   - LIMITATIONS: serum/soluble DLK1 and true single-cell DLK1+ABCB1+ /")
+message("     DLK1+ABCD1+ subsets are NOT testable in bulk proteome; 11.3 is a proxy.")
+message("==================================================================")
+# ---- END SECTION 11 ----
