@@ -1,64 +1,194 @@
-############################################################
-##  CHANGELOG — POST-SAW REVIEW + DLK1 SECTION            ##
-##  SCRIPT_VERSION: 2026-06-18_postSAW_DLK1               ##
-##  Patched: 2026-06-17 (fixes), 2026-06-18 (Section 11)  ##
-##                                                        ##
-##  POST-SAW FIXES (inline "FIX n (post-SAW review)"):    ##
-##   1 [BLOCKER]  Defined panel_marker_of before use in   ##
-##               8.13.5 (run no longer aborts pre-9/10).  ##
-##   2 [DEADCODE] Rewired 10.19 to identity_scores/iddf.  ##
-##   4 [METHODS]  Corrected ssgsea_score comment (custom  ##
-##               rank-sum, NOT Barbie 2009; GSVA noted).  ##
-##   5 [RUNTIME]  Parameterised permutation test          ##
-##               (N_PERM_ENDO 300 default / 1000 if       ##
-##               PUBLICATION_RUN; skip if n<12).          ##
-##   6 [EXPERT]   10.10 HSD3B2 per-cluster title fixed     ##
-##               (no per-cluster diff; SAW p8).           ##
-##   7 [EXPERT]   10.11 THS titles fixed (no CYP11B1      ##
-##               block; SAW p9 / Concl.7).                ##
-##   8 [EXPERT]   ACA_ACC_CAPTION on subtype contrasts.   ##
-##   9 [POLISH]   aes_string() -> aes(.data[[...]]).      ##
-##                                                        ##
-##  NEW (2026-06-18): SECTION 11 - DLK1-CENTRIC ANALYSES  ##
-##   11.1 abundance landscape (T-vs-N, cluster, Dx3,      ##
-##        Notch-ligand ubiquity ranking)                  ##
-##   11.2 DLK1 vs Notch/ABCB1/SYP axis (co-abundance +    ##
-##        predicted-vs-observed correlation signs)        ##
-##   11.3 DLK1 x ABCB1 chemoresistance quadrant (bulk     ##
-##        proxy for Sun 2025 DLK1+ABCB1+ subset)          ##
-##   11.4 DLK1 vs steroidogenic load (Mariniello 2025)    ##
-##   11.5 DLK1 vs fetal/progenitor identity (10.9)        ##
-##   11.6 DLK1 clinical association (KM + Cox)            ##
-##   11.7 genome-wide DLK1 co-expression + GO ORA         ##
-##   Literature: Sun Nat Commun 2025; Mariniello Cancer   ##
-##   Commun 2025; Fincke/Claus pACT Short Report.         ##
-##   Soft NA-handling; DLK1-dependent panels self-guard.  ##
-##                                                        ##
-##  Whole script verified to parse under R 4.3.3.         ##
-############################################################
+##############################################################################
+##                                                                          ##
+##  PROTEOMICS ANALYSIS PIPELINE                                            ##
+##  Pediatric Adrenocortical Tumour (pACT) proteomic profiling              ##
+##                                                                          ##
+##  Author / PI : Prof. Dr. Rainer Claus (Augsburg)                         ##
+##  Verified    : parses cleanly under R 4.3.3                              ##
+##                                                                          ##
+##  ----------------------------------------------------------------------  ##
+##  CONTENTS                                                                ##
+##  ----------------------------------------------------------------------  ##
+##  0-5   Data prep: config, load, QC, filtering, transforms, exploration   ##
+##  6-7   Tumor-vs-normal DE & supervised subgroup analysis (ACC/ACA/ACX)   ##
+##  8     Unsupervised cluster discovery + minimal IHC marker panel         ##
+##  9     Translational / therapeutic (druggability, kinase, immune, LASSO) ##
+##  10    Steroid-metabolising enzyme profiling (+10.23 endocrine pheno)    ##
+##  11    DLK1-centric analyses (Notch/ABCB1 axis, co-expression)           ##
+##  (A full per-subsection SCRIPT INVENTORY follows this banner.)           ##
+##                                                                          ##
+##  ----------------------------------------------------------------------  ##
+##  CHANGELOG (most recent first)                                           ##
+##  SCRIPT_VERSION: 2026-06-19b_quadrantOS                                  ##
+##  ----------------------------------------------------------------------  ##
+##                                                                          ##
+##  2026-06-19  SECTION 11.6b ADDED — OS BY DLK1 x ABCB1 QUADRANT           ##
+##   - Four-group log-rank across all quadrants + focused two-group         ##
+##     contrast (resistance-prone hi/hi vs ADC-favorable hi/lo) with Cox    ##
+##     HR. Reuses qdf (11.3) joined to surv_df; reports per-quadrant event  ##
+##     counts and emits an explicit underpowered warning if <10 OS events.  ##
+##                                                                          ##
+##  2026-06-19  DOCUMENTATION & SANITY HARMONISATION                        ##
+##   - Unified header/changelog (this block); ALL section banners and       ##
+##     subsection headers now use one boxed style at uniform 78-col width   ##
+##     (# ==== / # ---- N.x  Title ---- / # ====).                          ##
+##   - SANITY: removed a duplicated Section 3.3 detection-histogram block   ##
+##     (same plot computed & printed twice); export renumbered 3.4 and      ##
+##     ordered after the plot.                                              ##
+##   - SANITY: documented that pick_best_row_per_symbol() is intentionally  ##
+##     redefined in Section 10 (adds a grepl protein-group fallback); that  ##
+##     version is active for Sections 10-11.                                ##
+##   - Fixed duplicate/again-missing subsection numbers: 6.7.3 Reactome ->  ##
+##     6.7.3b; numbered 7.3.1-7.3.3 and 9.4.1-9.4.3 blocks.                 ##
+##   - Added purpose docstrings to 18 substantive subsections lacking them; ##
+##     translated stray German comments; flagged a redundant igraph reload. ##
+##   - Added a full SCRIPT INVENTORY after the banner (one place); replaced  ##
+##     the terse banner overview with a compact CONTENTS pointer.            ##
+##                                                                          ##
+##  2026-06-19  OUTPUT-DIRECTORY HARMONISATION                              ##
+##   - All per-section dirs (SEC1_DIR..SEC11_DIR, SEC10_23_DIR, CCP_DIR)    ##
+##     defined ONCE in Section 0.1b and created up front; results files     ##
+##     are written into their own section subfolder (Section01_load ..      ##
+##     Section11_DLK1) and keeps its section-number filename prefix.        ##
+##     Removed redundant mid-script dir (re)definitions.                    ##
+##   - Fixed 13 latent bugs: write.csv() with a bare file.path("name.csv")  ##
+##     and NO directory (would write to the R working dir): GO_BP_UP/DOWN,  ##
+##     KEGG_DOWN, Reactome_UP/DOWN, ORA_mapping_counts, GSEA_Hallmark_TvN,  ##
+##     TUMOR_trend, 7.3_* loadings & GO, GSEA_GO_BP/Reactome_ACC_vs_ACA,    ##
+##     9.4_fetal.                                                           ##
+##                                                                          ##
+##  2026-06-18  SECTION 11 ADDED — DLK1-CENTRIC ANALYSES                    ##
+##     11.1 abundance landscape (T-vs-N, cluster, Dx3, ligand ranking)      ##
+##     11.2 DLK1 vs Notch/ABCB1/SYP axis (predicted-vs-observed signs)      ##
+##     11.3 DLK1 x ABCB1 chemoresistance quadrant (bulk proxy)              ##
+##     11.4 steroidogenic load   11.5 fetal/progenitor identity             ##
+##     11.6 clinical (KM+Cox)    11.7 genome-wide co-expression + GO        ##
+##     Lit.: Sun Nat Commun 2025; Mariniello Cancer Commun 2025; Fincke/    ##
+##     Claus pACT Short Report. Soft NA-handling; panels self-guard.        ##
+##                                                                          ##
+##  2026-06-17  POST-SAW EXPERT REVIEW FIXES                                ##
+##     (inline marker at each site: "FIX n (post-SAW review)")              ##
+##     1 [BLOCKER]  Defined panel_marker_of before use in 8.13.5 (run no    ##
+##                  longer aborts before Sections 9/10).                    ##
+##     2 [DEADCODE] Rewired 10.19 to identity_scores/iddf.                  ##
+##     4 [METHODS]  ssgsea_score comment corrected (custom rank-sum, NOT    ##
+##                  Barbie 2009; GSVA swap noted).                          ##
+##     5 [RUNTIME]  Parameterised permutation test (N_PERM_ENDO 300 default ##
+##                  / 1000 if PUBLICATION_RUN; skip if n<12).               ##
+##     6 [EXPERT]   10.10 HSD3B2 per-cluster title fixed (no per-cluster    ##
+##                  difference; SAW p8).                                    ##
+##     7 [EXPERT]   10.11 THS titles fixed (no CYP11B1 block; SAW p9).      ##
+##     8 [EXPERT]   ACA_ACC_CAPTION added to subtype-contrast figures.      ##
+##     9 [POLISH]   aes_string() -> aes(.data[[...]]).                      ##
+##                                                                          ##
+##############################################################################
 
-############################################################
-##                                                        ##
-##  PROTEOMICS ANALYSIS PIPELINE                          ##
-##  Adrenocortical Tumour (ACT) proteomic profiling       ##
-##                                                        ##
-##  Covers:                                               ##
-##    - Data loading, QC, and filtering                   ##
-##    - Tumor vs normal differential expression           ##
-##    - Pathway / gene-set enrichment (GO, KEGG, etc.)    ##
-##    - Supervised tumor subgroup analysis (ACC/ACA/ACX)  ##
-##    - Unsupervised consensus clustering + NMF           ##
-##    - Clinical association & survival                   ##
-##    - Adrenal zonation inference                        ##
-##    - Minimal IHC marker panel selection                ##
-##                                                        ##
-############################################################
+# ============================================================================
+# SCRIPT INVENTORY
+# ----------------------------------------------------------------------------
+# A guide to every section and its analyses. Each subsection writes its
+# results into its own output folder (see Section 0.1b); filenames keep their
+# section-number prefix. Sections run top-to-bottom and reuse earlier objects.
+#
+# SECTION 0  CONFIGURATION & LIBRARIES
+#   Package loading, file paths, per-section output directories (0.1b),
+#   column-name mapping (0.2), analysis parameters (0.3), colour palettes (0.4).
+#
+# SECTION 1  LOAD & ALIGN DATA
+#   Read the protein-group matrix and phenotype table, align samples,
+#   build the annotation tibble (protein_annot).
+#
+# SECTION 2  QUALITY CONTROL & EMPTY-CONTROL HANDLING
+#   2.1 QC overview incl. empty controls; 2.2 build analysis-only subsets
+#   (drop empty/excluded samples).
+#
+# SECTION 3  PROTEIN FILTERING (analysis-only)
+#   Strict vs liberal detection filters. 3.1 summary bar chart;
+#   3.2 normal-vs-tumor detection scatter; 3.3 detection-rate histograms;
+#   3.4 export filter classification.
+#
+# SECTION 4  DATA TRANSFORMATIONS
+#   log2 transform + imputation (DE matrix), row-wise z-scoring (visualisation).
+#   4.1 skewness report; 4.2 raw-vs-log2 density; 4.3 per-sample boxplots;
+#   4.4 skewness across transformation stages.
+#
+# SECTION 5  GLOBAL EXPLORATION
+#   5.1 PCA and 5.2 UMAP of the full cohort (tumor + normal).
+#
+# SECTION 6  TUMOR vs NORMAL ANALYSIS
+#   6.1 protein ranking by tumor mean z; 6.2 distance-heatmap clustering;
+#   6.3 top-500 variable-protein heatmap; 6.4 differential expression (limma)
+#   + volcano; 6.5 single-protein plot; 6.6 GO/KEGG/Reactome ORA;
+#   6.7 cancer-specific pathway analysis (Hallmark/C6/Reactome/C2 GSEA, DO,
+#   DisGeNET); 6.8 leading-edge analysis (core genes, Jaccard pathway clusters);
+#   6.9 multi-evidence convergence scoring (ActivePathways + priority ranking).
+#
+# SECTION 7  SUPERVISED TUMOR SUBGROUP ANALYSIS (ACC / ACA / ACX)
+#   7.0 tumor subset; 7.1 discriminating proteins (moderated F-test);
+#   7.2 ACC-vs-ACA volcano + GSEA; 7.3 ordinal trend test ACA->ACX->ACC, with
+#   7.3.1-7.3.3 gradient-PC loadings, overlap, and enrichment;
+#   7.4 adrenal zonation inference (ZG/ZF/ZR marker scoring).
+#
+# SECTION 8  UNSUPERVISED TUMOR SUBGROUP DISCOVERY
+#   8.0-8.1 inputs; 8.2 consensus clustering (CCP); 8.3 NMF rank survey;
+#   8.4 cluster assignment + silhouette; 8.5 UMAP/PCA by cluster;
+#   8.6 annotated cluster heatmap; 8.7 cluster-defining proteins (limma);
+#   8.8 clinical association tests (alluvials, stage, Ki67, etc.);
+#   8.9 survival (OS by cluster/diagnosis/methylation); 8.10 per-cluster
+#   pathway enrichment; 8.11 single-protein plots by cluster; 8.12 zonation by
+#   cluster; 8.13 minimal IHC marker panel (centroid classifier + forward
+#   selection + permutation test).
+#
+# SECTION 9  TRANSLATIONAL & THERAPEUTIC ANALYSES
+#   9.1 drug repurposing (perturbation signatures); 9.2 druggable proteome &
+#   actionable targets (multi-DB annotation, ADC/antibody focus, per-cluster);
+#   9.3 kinase activity inference; 9.4 fetal-vs-mature cortex signature
+#   (9.4.1-9.4.3 scores + ratio); 9.5 IGF2/IGF1R; 9.6 Wnt/beta-catenin;
+#   9.7 TP53 pathway; 9.8 immune microenvironment; 9.9 metabolic vulnerability;
+#   9.10 LASSO-Cox prognostic risk score; 9.11 summary.
+#
+# SECTION 10  STEROID-METABOLISING ENZYME PROFILING
+#   10.0 curated enzyme panel + helpers/modules/ratios; 10.1 detection;
+#   10.2 tumor-vs-normal differential abundance; 10.3 steroid-only PCA;
+#   10.4 steroid-only consensus clustering; 10.5 cluster-centric profiles;
+#   10.6 Dunn post-hoc; 10.7 functional pathway modules; 10.8 enzyme-activity
+#   ratios; 10.9 adrenal identity (zonation + developmental axis);
+#   10.10 3betaHSD/Delta5 paradox; 10.11 CYP11B1/THS pathway;
+#   10.12 proteome-derived rewiring scores + co-expression networks
+#   (10.12b/10.12c condition-specific and differential networks);
+#   10.13-10.16 urine-metabolomics integration (states, hypothesis tests,
+#   predictive models, protein-metabolite map); 10.17 broader enrichment;
+#   10.18 clinical/survival; 10.19 differentiation state; 10.20 outliers;
+#   10.21 integrated rewiring summary.
+#
+# SECTION 10.23  ENDOCRINE PHENOTYPE PREDICTION FROM ENZYME REWIRING
+#   10.23.0 phenotype labels; 10.23.1 biochemical enzyme axes;
+#   10.23.2 per-sample axis scores/ratios; 10.23.3 axis visualisation;
+#   10.23.4 individual enzyme associations; 10.23.5 predictive models
+#   (multinomial logistic + random forest, LOO-CV, variable importance,
+#   permutation test); 10.23.6 prediction confidence; 10.23.7 ROC (one-vs-rest);
+#   10.23.8 cluster x phenotype; 10.23.9 rewiring-network view;
+#   10.23.10 expert-concordance signature (SAW); 10.23.11 THS / 11-deoxy-
+#   cortisol gap; 10.23.12 summary.
+#
+# SECTION 11  DLK1-CENTRIC ANALYSES
+#   11.0 panel/helpers; 11.1 DLK1 abundance landscape (T-vs-N, cluster, Dx3,
+#   Notch-ligand ranking); 11.2 DLK1 vs Notch/ABCB1/SYP axis (predicted-vs-
+#   observed signs); 11.3 DLK1 x ABCB1 chemoresistance quadrant (bulk proxy);
+#   11.4 DLK1 vs steroidogenic load; 11.5 DLK1 vs fetal/progenitor identity;
+#   11.6 DLK1 clinical association (KM + Cox); 11.6b OS by DLK1xABCB1
+#   quadrant (4-group + focused resistance-prone vs ADC-favorable);
+#   11.7 genome-wide DLK1
+#   co-expression + GO ORA; 11.8 summary.
+#   Literature anchors: Sun et al. Nat Commun 2025; Mariniello et al. Cancer
+#   Commun 2025; Fincke/Claus pACT Short Report.
+# ============================================================================
 
-############################################################
-##                                                        ##
-##  SECTION 0 — CONFIGURATION & LIBRARIES                 ##
-##                                                        ##
-############################################################
+##############################################################################
+##                                                                          ##
+##  SECTION 0 — CONFIGURATION & LIBRARIES                                   ##
+##                                                                          ##
+##############################################################################
 
 # Load all required packages silently.  Key dependencies:
 #   dplyr / tidyr     — data wrangling and reshaping
@@ -111,21 +241,55 @@ suppressPackageStartupMessages({
 # Global random seed for reproducibility of UMAP, CCP, NMF, and permutation tests.
 set.seed(42)
 
+# ============================================================================
 # ---- 0.1  File paths ----
+# ============================================================================
 # BASE_DIR   — root of the project directory tree
 # PATH_EXPR  — tab-separated protein-group matrix exported by DIA-NN / Spectronaut
 #              (rows = protein groups, first columns = annotation, remaining = samples)
 # PATH_PHENO — sample information CSV (semicolon-delimited) with at least
 #              file_name, sample_type, and optionally Diagnosis, Ki67, OS, etc.
 # OUTDIR     — all results (CSVs, PDFs, PNGs) are written here
-BASE_DIR  <- normalizePath("~/Dokumente/projects/", mustWork = FALSE)
+BASE_DIR  <- normalizePath("/run/media/rainer-claus/data/projects", mustWork = FALSE)
 PATH_EXPR  <- file.path(BASE_DIR, "proteomic_data_ACT_final_analysis/RaC/data/report.pg_matrix.tsv")
 PATH_PHENO <- file.path(BASE_DIR, "proteomic_data_ACT_final_analysis/RaC/sample_information/sample_info.csv")
 OUTDIR     <- file.path(BASE_DIR, "proteomic_data_ACT_final_analysis/RaC/results_new/")
-SEC10_DIR  <- file.path(BASE_DIR, "proteomic_data_ACT_final_analysis/RaC/results_new/Section10_steroid_enzymes/")
 dir.create(OUTDIR, showWarnings = FALSE, recursive = TRUE)
 
+# ============================================================================
+# ---- 0.1b  Per-section output directories (SINGLE SOURCE OF TRUTH) ----
+# ============================================================================
+# Every results file (CSV / PDF / PNG) is written into the subdirectory of its
+# own section. These are defined ONCE here and referenced throughout the script;
+# do not redefine them locally. Filenames keep their section-number prefix
+# (e.g. "6.2_...", "10.9_...") so provenance is clear within each folder.
+SEC1_DIR     <- file.path(OUTDIR, "Section01_load")
+SEC2_DIR     <- file.path(OUTDIR, "Section02_qc")
+SEC3_DIR     <- file.path(OUTDIR, "Section03_filtering")
+SEC4_DIR     <- file.path(OUTDIR, "Section04_transformations")
+SEC5_DIR     <- file.path(OUTDIR, "Section05_global_exploration")
+SEC6_DIR     <- file.path(OUTDIR, "Section06_tumor_vs_normal")
+SEC7_DIR     <- file.path(OUTDIR, "Section07_supervised_subgroups")
+SEC8_DIR     <- file.path(OUTDIR, "Section08_unsupervised_clusters")
+SEC9_DIR     <- file.path(OUTDIR, "Section09_translational")
+SEC10_DIR    <- file.path(OUTDIR, "Section10_steroid_enzymes")
+SEC10_23_DIR <- file.path(SEC10_DIR, "Section10_23_endocrine_phenotype")
+SEC11_DIR    <- file.path(OUTDIR, "Section11_DLK1")
+
+# Nested helper directory used within Section 8 (consensus clustering).
+CCP_DIR      <- file.path(SEC8_DIR, "ConsensusClusterPlus")
+
+# Create them all up front so any section can write at any time.
+for (.d in c(SEC1_DIR, SEC2_DIR, SEC3_DIR, SEC4_DIR, SEC5_DIR, SEC6_DIR,
+             SEC7_DIR, SEC8_DIR, SEC9_DIR, SEC10_DIR, SEC10_23_DIR, SEC11_DIR,
+             CCP_DIR)) {
+  dir.create(.d, showWarnings = FALSE, recursive = TRUE)
+}
+rm(.d)
+
+# ============================================================================
 # ---- 0.2  Column name mapping ----
+# ============================================================================
 # COL_GENE_SYMBOL  — column in the expression file that holds gene symbols
 # FIRST_EXPR_COL   — first numeric expression column index (columns 1..5 are annotation)
 # COL_SAMPLE_ID    — column in phenotype file used to match expression columns
@@ -138,7 +302,9 @@ COL_SAMPLE_ID   <- "file_name"
 COL_GROUP       <- "sample_type"    # normal / tumor / empty (controls)
 COL_DIAGNOSIS   <- "Diagnosis"      # optional
 
+# ============================================================================
 # ---- 0.3  Analysis parameters ----
+# ============================================================================
 # MIN_PRESENCE_PER_PROTEIN — minimum fraction of samples in EACH group where a
 #                            protein must be detected (non-NA) to pass filtering.
 #                            Applied independently per group to avoid bias.
@@ -162,7 +328,11 @@ MIN_VALID_VALUES_DE      <- 3     # min non-NA values per group for DE inclusion
 IMPUTE_WIDTH             <- 0.3   # width of imputation Gaussian (fraction of sd)
 IMPUTE_DOWNSHIFT         <- 1.8   # downshift of imputation Gaussian (multiples of sd)
 
+# ============================================================================
 # ---- 0.4  Color palettes ----
+# ============================================================================
+# Centralised colour definitions reused across all plots (groups, clusters,
+# diagnoses, modules) so figures share one consistent visual language.
 GROUP_COLORS_QC <- c(normal = "blue", tumor = "red", empty = "grey50")
 GROUP_COLORS_TN <- c(normal = "blue", tumor = "red")
 
@@ -229,11 +399,11 @@ skewness_check <- function(x) {
   mean(((x - m) / s)^3)
 }
 
-############################################################
-##                                                        ##
-##  SECTION 1 — LOAD & ALIGN DATA                        ##
-##                                                        ##
-############################################################
+##############################################################################
+##                                                                          ##
+##  SECTION 1 — LOAD & ALIGN DATA                                           ##
+##                                                                          ##
+##############################################################################
 
 # Read the protein-group expression matrix and phenotype table,
 # align sample identifiers robustly via canonical ID matching,
@@ -317,17 +487,19 @@ pheno <- pheno %>%
 message("Group counts (including empty):")
 print(table(pheno$Group_all, useNA = "ifany"))
 
-############################################################
-##                                                        ##
-##  SECTION 2 — QUALITY CONTROL & EMPTY-CONTROL HANDLING  ##
-##                                                        ##
-############################################################
+##############################################################################
+##                                                                          ##
+##  SECTION 2 — QUALITY CONTROL & EMPTY-CONTROL HANDLING                    ##
+##                                                                          ##
+##############################################################################
 
 # Evaluate detection rates per sample (including empty controls),
 # flag low-coverage samples, then create analysis-only subsets
 # that exclude empty controls.
 
+# ============================================================================
 # ---- 2.1  QC overview (including empty controls) ----
+# ============================================================================
 # Count the number of non-missing (detected) protein groups per sample.
 # This serves as the primary QC metric: samples with very few detections
 # may indicate failed injections or poor sample quality.
@@ -353,7 +525,7 @@ print(
 )
 
 write.csv(qc_samples,
-          file.path(OUTDIR, "QC_detected_proteins_per_sample_including_empty.csv"),
+          file.path(SEC2_DIR, "QC_detected_proteins_per_sample_including_empty.csv"),
           row.names = FALSE)
 
 # Flag (but do not automatically remove) samples below the coverage threshold.
@@ -364,7 +536,9 @@ if (nrow(low_cov) > 0) {
   print(low_cov)
 }
 
+# ============================================================================
 # ---- 2.2  Create analysis-only subsets (exclude empties + manually excluded samples) ----
+# ============================================================================
 # From this point forward, all statistical analyses use only normal + tumor samples.
 # Suffix "_a" denotes "analysis-only" objects (pheno_a, expr_a).
 #
@@ -387,11 +561,11 @@ stopifnot(ncol(expr_a) == nrow(pheno_a))
 message("Group counts (analysis only; empty and excluded samples removed):")
 print(table(pheno_a$Group, useNA = "ifany"))
 
-############################################################
-##                                                        ##
-##  SECTION 3 — PROTEIN FILTERING (analysis-only)         ##
-##                                                        ##
-############################################################
+##############################################################################
+##                                                                          ##
+##  SECTION 3 — PROTEIN FILTERING (analysis-only)                           ##
+##                                                                          ##
+##############################################################################
 
 # Two parallel filters are applied, following the dual-filter strategy
 # of Schweizer et al. (EMBO Mol Med, 2023 / Mann group):
@@ -446,7 +620,9 @@ message("Proteins after LIBERAL filter (DE / limma):        ", nrow(expr_filt_de
 message("Group-specific proteins (liberal only):            ",
         nrow(expr_filt_de) - nrow(expr_filt))
 
+# ============================================================================
 # ---- 3.1  Filtering summary bar chart (strict vs. liberal) ----
+# ============================================================================
 # Grouped bar chart comparing how many proteins each filter retains.
 filter_summary <- tibble(
   Filter = factor(rep(c("Strict (visualisation)", "Liberal (DE/limma)"), each = 2),
@@ -470,7 +646,9 @@ print(
          x = "", y = "Number of proteins", fill = NULL)
 )
 
+# ============================================================================
 # ---- 3.2  Detection rate scatter: normal vs. tumor ----
+# ============================================================================
 # Each point is one protein; colour shows its filter status:
 #   steelblue = passes strict filter (visualisation + DE)
 #   orange    = passes liberal only (DE only; group-specific proteins)
@@ -503,34 +681,9 @@ print(
     guides(color = guide_legend(override.aes = list(size = 2, alpha = 1)))
 )
 
+# ============================================================================
 # ---- 3.3  Detection rate histograms per group ----
-filter_long <- bind_rows(
-  tibble(Group = "normal", Rate = present_by_group[["normal"]]),
-  tibble(Group = "tumor",  Rate = present_by_group[["tumor"]])
-)
-
-print(
-  ggplot(filter_long, aes(x = Rate, fill = Group)) +
-    geom_histogram(binwidth = 0.05, position = "identity", alpha = 0.5) +
-    geom_vline(xintercept = MIN_PRESENCE_PER_PROTEIN, linetype = "dashed",
-               color = "steelblue", linewidth = 0.8) +
-    scale_fill_manual(values = GROUP_COLORS_TN) +
-    facet_wrap(~Group, ncol = 1) +
-    theme_minimal() +
-    labs(title = "Distribution of per-protein detection rates",
-         subtitle = paste0("Blue dashed = strict threshold (", MIN_PRESENCE_PER_PROTEIN * 100, "%)"),
-         x = "Fraction of samples with detection", y = "Number of proteins",
-         fill = NULL) +
-    theme(legend.position = "none")
-)
-
-# Export filter classification for reference
-filter_export <- filter_df %>% left_join(protein_annot, by = "ProteinID")
-write.csv(filter_export,
-          file.path(OUTDIR, "3_protein_filter_classification.csv"),
-          row.names = FALSE)
-
-# ---- 3.3  Detection rate histograms per group ----
+# ============================================================================
 # Overlay the distribution of detection rates for each group,
 # with a vertical line at the filtering threshold.
 filter_long <- bind_rows(
@@ -551,11 +704,22 @@ print(
     theme(legend.position = "none")
 )
 
-############################################################
-##                                                        ##
-##  SECTION 4 — DATA TRANSFORMATIONS                      ##
-##                                                        ##
-############################################################
+# ============================================================================
+# ---- 3.4  Export filter classification ----
+# ============================================================================
+# Persist the strict/liberal filter decision per protein (joined to annotation)
+# for downstream reference and provenance.
+filter_export <- filter_df %>% left_join(protein_annot, by = "ProteinID")
+write.csv(filter_export,
+          file.path(SEC3_DIR, "3_protein_filter_classification.csv"),
+          row.names = FALSE)
+
+
+##############################################################################
+##                                                                          ##
+##  SECTION 4 — DATA TRANSFORMATIONS                                        ##
+##                                                                          ##
+##############################################################################
 
 # Log2-transform (if not already log-scale), compute z-scores for
 # visualisation, and generate a per-sample skewness report.
@@ -587,7 +751,9 @@ rownames(expr_log2) <- rownames(expr_filt)
 expr_z <- if (Z_FOR_VISUALIZATION) zscore_rows_na_safe(expr_log2, na_to_zero = TRUE) else NULL
 z_score_normalized_data <- if (!is.null(expr_z)) expr_z else zscore_rows_na_safe(expr_log2, na_to_zero = TRUE)
 
+# ============================================================================
 # ---- 4.1  Skewness report (analysis-only) ----
+# ============================================================================
 # Compute per-sample skewness at each transformation stage.
 # Ideally, log2-transformed data should be approximately symmetric (skewness ≈ 0).
 # Strong positive skew in the raw data that is corrected by log2 confirms
@@ -603,9 +769,11 @@ skew_report <- tibble(
   Skew_Log2 = as.numeric(sk_log2[colnames(expr_log2)]),
   Skew_Z    = as.numeric(sk_z[colnames(expr_log2)])
 )
-write.csv(skew_report, file.path(OUTDIR, "skewness_report_analysis_only.csv"), row.names = FALSE)
+write.csv(skew_report, file.path(SEC4_DIR, "skewness_report_analysis_only.csv"), row.names = FALSE)
 
+# ============================================================================
 # ---- 4.1b  Log2 transform + imputation for the DE matrix (liberal filter) ----
+# ============================================================================
 #
 # The liberal-filtered matrix (expr_filt_de) contains proteins with as few as
 # MIN_VALID_VALUES_DE non-NA values per group.  Before passing it to limma,
@@ -649,7 +817,9 @@ message("DE matrix after imputation — any NAs remaining: ", anyNA(expr_log2_im
 message("Proteins in DE matrix: ", nrow(expr_log2_imp),
         " (", nrow(expr_log2_imp) - nrow(expr_log2), " additional vs. strict filter)")
 
+# ============================================================================
 # ---- 4.1c  Imputation diagnostics plot ----
+# ============================================================================
 # Compare the density of observed vs. imputed values to confirm that
 # imputed values fall in the expected left tail.
 n_max   <- 100000
@@ -676,7 +846,9 @@ print(
          x = "log2 intensity", y = "Density", fill = NULL)
 )
 
+# ============================================================================
 # ---- 4.2  Intensity distribution: raw vs. log2 (density) ----
+# ============================================================================
 # Randomly sample up to 200,000 values to keep plotting fast.
 set.seed(42)
 raw_vals  <- as.numeric(as.matrix(expr_filt))
@@ -699,7 +871,9 @@ print(
     theme(legend.position = "none")
 )
 
+# ============================================================================
 # ---- 4.3  Per-sample boxplots (log2) ----
+# ============================================================================
 # Visualise sample-level median and spread after log2 transformation.
 # Samples are coloured by group; the order follows pheno_a.
 log2_long <- as.data.frame(expr_log2) %>%
@@ -721,7 +895,9 @@ print(
           legend.position = "top")
 )
 
+# ============================================================================
 # ---- 4.4  Skewness across transformation stages ----
+# ============================================================================
 # Line plot showing how skewness changes from raw → log2 → z-score per sample.
 skew_long <- skew_report %>%
   tidyr::pivot_longer(cols = starts_with("Skew_"), names_to = "Stage", values_to = "Skewness") %>%
@@ -739,11 +915,11 @@ print(
          x = "Transformation stage", y = "Skewness", color = NULL)
 )
 
-############################################################
-##                                                        ##
-##  SECTION 5 — GLOBAL EXPLORATION                        ##
-##                                                        ##
-############################################################
+##############################################################################
+##                                                                          ##
+##  SECTION 5 — GLOBAL EXPLORATION                                          ##
+##                                                                          ##
+##############################################################################
 
 # Unsupervised dimensionality reduction (PCA, UMAP) on the
 # analysis-only z-score matrix to visualise sample separation.
@@ -753,7 +929,9 @@ print(
 stopifnot(identical(colnames(z_score_normalized_data), pheno_a$.sample_id))
 stopifnot(identical(colnames(expr_log2), pheno_a$.sample_id))
 
+# ============================================================================
 # ---- 5.1  PCA ----
+# ============================================================================
 # PCA on the transposed z-score matrix (samples as rows, proteins as columns).
 # scale. = FALSE because the data is already z-scored; double-scaling would
 # further distort the variance structure.
@@ -770,7 +948,11 @@ print(
     labs(x = "PC1", y = "PC2", color = NULL, title = "PCA (analysis-only)")
 )
 
+# ============================================================================
 # ---- 5.2  UMAP ----
+# ============================================================================
+# Non-linear 2-D embedding of the z-scored proteome for visual inspection of
+# global sample structure (tumor vs normal, subgroup separation).
 set.seed(42)
 # UMAP provides non-linear embedding that can reveal cluster structure
 # not visible in PCA.  Default parameters (n_neighbors=15, min_dist=0.1)
@@ -791,19 +973,19 @@ print(
     labs(x = "UMAP1", y = "UMAP2", color = NULL, title = "UMAP (analysis-only)")
 )
 
-############################################################
-##                                                        ##
-##  SECTION 6 — TUMOR vs NORMAL ANALYSIS                  ##
-##                                                        ##
-############################################################
+##############################################################################
+##                                                                          ##
+##  SECTION 6 — TUMOR vs NORMAL ANALYSIS                                    ##
+##                                                                          ##
+##############################################################################
 
 # Differential expression (limma), protein ranking, clustering,
 # volcano plots, and pathway / gene-set enrichment analyses
 # comparing tumor samples to normal adrenal cortex controls.
 
-# ==========================================================
+# ============================================================================
 # ---- 6.1  Protein ranking by tumor mean z-score ----
-# ==========================================================
+# ============================================================================
 # Rank all proteins by their average z-score across tumor samples.
 # Label the top/bottom 15 plus user-specified genes (IGF2, CCNE1).
 tumor_samples <- pheno_a %>% filter(Group == "tumor") %>% pull(.sample_id)
@@ -841,9 +1023,9 @@ print(
 )
 
 
-# ==========================================================
+# ============================================================================
 # ---- 6.2  Unsupervised clustering (distance heatmap) ----
-# ==========================================================
+# ============================================================================
 # Euclidean distance heatmap with annotation bars for Group
 # (tumor/normal, blue/red) and Diagnosis (ACC/ACA/ACX/normal).
 # Compute pairwise Euclidean distances between all samples in z-score space.
@@ -915,9 +1097,9 @@ pheatmap(
   main                     = "Sample clustering (distance heatmap) with Diagnosis + Group bars"
 )
 
-# ==========================================================
+# ============================================================================
 # ---- 6.3  Heatmap of top 500 variable proteins ----
-# ==========================================================
+# ============================================================================
 # Select the 500 highest-variance proteins and display an
 # unsupervised heatmap clustered with Ward's method.
 # Select the 500 most variable proteins (by row variance in z-score space)
@@ -953,9 +1135,9 @@ pheatmap(
   color             = colors
 )
 
-# ==========================================================
+# ============================================================================
 # ---- 6.4  Differential expression (limma) + volcano plot ----
-# ==========================================================
+# ============================================================================
 # Fit a limma model (tumor − normal), extract DE results, and
 # draw a volcano plot labelling the 15 most significant UP and
 # 15 most significant DOWN proteins (ranked by adj.P.Val).
@@ -987,7 +1169,7 @@ results <- topTable(fit2, adjust = "BH", number = Inf) %>%
   left_join(protein_annot_filt_de, by = c("ProteinID" = "ProteinID")) %>%
   mutate(significant = adj.P.Val < DE_FDR & abs(logFC) > DE_LOGFC)
 
-write.csv(results, file.path(OUTDIR, "DE_tumor_vs_normal_analysis_only.csv"), row.names = FALSE)
+write.csv(results, file.path(SEC6_DIR, "DE_tumor_vs_normal_analysis_only.csv"), row.names = FALSE)
 
 # Select top 15 most significant UP and DOWN by adj.P.Val (logFC sign)
 top15_up <- results %>%
@@ -1028,9 +1210,9 @@ print(
     theme(legend.position = "top")
 )
 
-# ==========================================================
+# ============================================================================
 # ---- 6.5  Single protein expression plot ----
-# ==========================================================
+# ============================================================================
 # Violin + jitter plot for a user-specified protein of interest.
 # When multiple rows match the same SYMBOL, the one with the
 # smallest adjusted p-value is selected.
@@ -1094,9 +1276,9 @@ print(
     labs(title = PROT_OF_INTEREST, x = "", y = "Abundance (log2)")
 )
 
-# ==========================================================
+# ============================================================================
 # ---- 6.6  GO / KEGG / Reactome enrichment (ORA) ----
-# ==========================================================
+# ============================================================================
 # Over-representation analysis on the DE gene lists (UP and DOWN
 # separately) using GO Biological Process, KEGG, and Reactome.
 # Uses your limma results object `results` with columns: SYMBOL, logFC, adj.P.Val
@@ -1166,7 +1348,7 @@ write.csv(
     n   = c(length(universe_symbols), length(up_symbols), length(down_symbols),
             length(universe_entrez), length(up_entrez), length(down_entrez))
   ),
-  file.path("ORA_mapping_counts.csv"),
+  file.path(SEC6_DIR, "ORA_mapping_counts.csv"),
   row.names = FALSE
 )
 
@@ -1193,12 +1375,12 @@ go_down_bp <- run_enrichGO(down_symbols, universe_symbols, ont = "BP")
 
 # Save tables
 if (!is.null(go_up_bp) && nrow(as.data.frame(go_up_bp)) > 0) {
-  write.csv(as.data.frame(go_up_bp), file.path("GO_BP_UP.csv"), row.names = FALSE)
+  write.csv(as.data.frame(go_up_bp), file.path(SEC6_DIR, "GO_BP_UP.csv"), row.names = FALSE)
   print(dotplot(go_up_bp, showCategory = 20) + ggtitle("GO BP ORA (UP)"))
 } else message("No significant GO BP enrichment for UP at current cutoffs.")
 
 if (!is.null(go_down_bp) && nrow(as.data.frame(go_down_bp)) > 0) {
-  write.csv(as.data.frame(go_down_bp), file.path("GO_BP_DOWN.csv"), row.names = FALSE)
+  write.csv(as.data.frame(go_down_bp), file.path(SEC6_DIR, "GO_BP_DOWN.csv"), row.names = FALSE)
   print(dotplot(go_down_bp, showCategory = 20) + ggtitle("GO BP ORA (DOWN)"))
 } else message("No significant GO BP enrichment for DOWN at current cutoffs.")
 
@@ -1224,12 +1406,12 @@ kegg_up   <- run_enrichKEGG(up_entrez,   universe_entrez)
 kegg_down <- run_enrichKEGG(down_entrez, universe_entrez)
 
 if (!is.null(kegg_up) && nrow(as.data.frame(kegg_up)) > 0) {
-  write.csv(as.data.frame(kegg_up), file.path(OUTDIR, "KEGG_UP.csv"), row.names = FALSE)
+  write.csv(as.data.frame(kegg_up), file.path(SEC6_DIR, "KEGG_UP.csv"), row.names = FALSE)
   print(dotplot(kegg_up, showCategory = 20) + ggtitle("KEGG ORA (UP)"))
 } else message("No significant KEGG enrichment for UP at current cutoffs.")
 
 if (!is.null(kegg_down) && nrow(as.data.frame(kegg_down)) > 0) {
-  write.csv(as.data.frame(kegg_down), file.path("KEGG_DOWN.csv"), row.names = FALSE)
+  write.csv(as.data.frame(kegg_down), file.path(SEC6_DIR, "KEGG_DOWN.csv"), row.names = FALSE)
   print(dotplot(kegg_down, showCategory = 20) + ggtitle("KEGG ORA (DOWN)"))
 } else message("No significant KEGG enrichment for DOWN at current cutoffs.")
 
@@ -1252,14 +1434,14 @@ reactome_up   <- run_enrichReactome(up_entrez,   universe_entrez)
 reactome_down <- run_enrichReactome(down_entrez, universe_entrez)
 
 if (!is.null(reactome_up) && nrow(as.data.frame(reactome_up)) > 0) {
-  write.csv(as.data.frame(reactome_up), file.path("Reactome_UP.csv"), row.names = FALSE)
+  write.csv(as.data.frame(reactome_up), file.path(SEC6_DIR, "Reactome_UP.csv"), row.names = FALSE)
   print(dotplot(reactome_up, showCategory = 20) + ggtitle("Reactome ORA (UP)"))
   # Optional network visualization (can be heavy):
   # print(emapplot(reactome_up))
 } else message("No significant Reactome enrichment for UP at current cutoffs.")
 
 if (!is.null(reactome_down) && nrow(as.data.frame(reactome_down)) > 0) {
-  write.csv(as.data.frame(reactome_down), file.path("Reactome_DOWN.csv"), row.names = FALSE)
+  write.csv(as.data.frame(reactome_down), file.path(SEC6_DIR, "Reactome_DOWN.csv"), row.names = FALSE)
   print(dotplot(reactome_down, showCategory = 20) + ggtitle("Reactome ORA (DOWN)"))
   # Optional:
   # print(emapplot(reactome_down))
@@ -1280,15 +1462,17 @@ if (!is.null(go_up_bp) && nrow(as.data.frame(go_up_bp)) > 0) {
 
 
 
-# ==========================================================
+# ============================================================================
 # ---- 6.7  Cancer-specific pathway analysis ----
-# ==========================================================
+# ============================================================================
 # GSEA and ORA using MSigDB Hallmark (H), oncogenic C6,
 # chemical/genetic perturbation (C2:CGP), Disease Ontology (DO),
 # and DisGeNET gene-disease associations.
 
 
+# ============================================================================
 # ---- 6.7.1  Build ranked gene list for GSEA (tumor vs normal) ----
+# ============================================================================
 # Use the moderated t-statistic from the tumor-vs-normal limma fit
 # (fit2) for a cleaner ranking than logFC alone.
 
@@ -1318,7 +1502,9 @@ geneList_tn <- sort(geneList_tn, decreasing = TRUE)
 
 message("GSEA ranked list (tumor vs normal): ", length(geneList_tn), " unique SYMBOLs")
 
+# ============================================================================
 # ---- 6.7.2  MSigDB Hallmark (H) — GSEA + ORA ----
+# ============================================================================
 # MSigDB Hallmark gene sets (H): 50 curated sets summarising well-defined
 # biological processes (e.g., "HALLMARK_E2F_TARGETS", "HALLMARK_MYC_TARGETS_V1").
 # These are broadly applicable and relatively non-redundant.
@@ -1340,7 +1526,7 @@ gsea_hallmark <- tryCatch({
 
 if (!is.null(gsea_hallmark) && nrow(as.data.frame(gsea_hallmark)) > 0) {
   write.csv(as.data.frame(gsea_hallmark),
-            file.path("GSEA_Hallmark_tumor_vs_normal.csv"),
+            file.path(SEC6_DIR, "GSEA_Hallmark_tumor_vs_normal.csv"),
             row.names = FALSE)
   print(dotplot(gsea_hallmark, showCategory = 20, split = ".sign") +
           facet_grid(~ .sign) +
@@ -1362,17 +1548,19 @@ ora_hallmark_down <- tryCatch({
 
 if (!is.null(ora_hallmark_up) && nrow(as.data.frame(ora_hallmark_up)) > 0) {
   write.csv(as.data.frame(ora_hallmark_up),
-            file.path(OUTDIR, "ORA_Hallmark_UP.csv"), row.names = FALSE)
+            file.path(SEC6_DIR, "ORA_Hallmark_UP.csv"), row.names = FALSE)
   print(dotplot(ora_hallmark_up, showCategory = 20) + ggtitle("ORA MSigDB Hallmark (UP)"))
 } else message("No significant Hallmark ORA results for UP genes.")
 
 if (!is.null(ora_hallmark_down) && nrow(as.data.frame(ora_hallmark_down)) > 0) {
   write.csv(as.data.frame(ora_hallmark_down),
-            file.path(OUTDIR, "ORA_Hallmark_DOWN.csv"), row.names = FALSE)
+            file.path(SEC6_DIR, "ORA_Hallmark_DOWN.csv"), row.names = FALSE)
   print(dotplot(ora_hallmark_down, showCategory = 20) + ggtitle("ORA MSigDB Hallmark (DOWN)"))
 } else message("No significant Hallmark ORA results for DOWN genes.")
 
+# ============================================================================
 # ---- 6.7.3  MSigDB C6 oncogenic signatures — GSEA ----
+# ============================================================================
 # MSigDB C6 oncogenic signatures: gene sets derived from microarray
 # experiments of oncogene/tumour-suppressor perturbations (e.g., RAS, MYC,
 # TP53 pathway activation/inhibition signatures).
@@ -1393,7 +1581,7 @@ gsea_c6 <- tryCatch({
 
 if (!is.null(gsea_c6) && nrow(as.data.frame(gsea_c6)) > 0) {
   write.csv(as.data.frame(gsea_c6),
-            file.path(OUTDIR, "GSEA_C6_oncogenic_tumor_vs_normal.csv"),
+            file.path(SEC6_DIR, "GSEA_C6_oncogenic_tumor_vs_normal.csv"),
             row.names = FALSE)
   print(dotplot(gsea_c6, showCategory = 20, split = ".sign") +
           facet_grid(~ .sign) +
@@ -1402,7 +1590,9 @@ if (!is.null(gsea_c6) && nrow(as.data.frame(gsea_c6)) > 0) {
   message("No significant C6 oncogenic GSEA results (tumor vs normal).")
 }
 
-# ---- 6.7.3  Reactome GSEA (ranked gene list, tumor vs normal) ----
+# ============================================================================
+# ---- 6.7.3b  Reactome GSEA (ranked gene list, tumor vs normal) ----
+# ============================================================================
 # Reactome GSEA uses the full ranked gene list (moderated t-statistic)
 # rather than discrete UP/DOWN lists.  This is more powerful than the
 # Reactome ORA in Section 6.6 because it uses quantitative information
@@ -1449,7 +1639,7 @@ if (!is.null(gsea_reactome_tn) && nrow(as.data.frame(gsea_reactome_tn)) > 0) {
   gsea_reactome_tn <- setReadable(gsea_reactome_tn, OrgDb = org.Hs.eg.db, keyType = "ENTREZID")
   
   write.csv(as.data.frame(gsea_reactome_tn),
-            file.path(OUTDIR, "GSEA_Reactome_tumor_vs_normal.csv"),
+            file.path(SEC6_DIR, "GSEA_Reactome_tumor_vs_normal.csv"),
             row.names = FALSE)
   
   print(dotplot(gsea_reactome_tn, showCategory = 25, split = ".sign") +
@@ -1468,7 +1658,9 @@ if (!is.null(gsea_reactome_tn) && nrow(as.data.frame(gsea_reactome_tn)) > 0) {
   message("No significant Reactome GSEA results (tumor vs normal).")
 }
 
+# ============================================================================
 # ---- 6.7.4  C2:CP Canonical Pathways — GSEA ----
+# ============================================================================
 # The C2:CP collection combines KEGG, Reactome, BioCarta, PID (NCI
 # Pathway Interaction Database), and WikiPathways into a single unified
 # set of ~2,300 canonical pathway definitions.  Running GSEA against
@@ -1502,7 +1694,7 @@ gsea_cp <- tryCatch({
 
 if (!is.null(gsea_cp) && nrow(as.data.frame(gsea_cp)) > 0) {
   write.csv(as.data.frame(gsea_cp),
-            file.path(OUTDIR, "GSEA_C2_CP_canonical_pathways_tumor_vs_normal.csv"),
+            file.path(SEC6_DIR, "GSEA_C2_CP_canonical_pathways_tumor_vs_normal.csv"),
             row.names = FALSE)
   
   # Show top 30 (CP is large; expect many significant hits)
@@ -1535,7 +1727,7 @@ if (!is.null(gsea_cp) && nrow(as.data.frame(gsea_cp)) > 0) {
     )
   
   write.csv(cp_results,
-            file.path(OUTDIR, "GSEA_C2_CP_annotated_by_category.csv"),
+            file.path(SEC6_DIR, "GSEA_C2_CP_annotated_by_category.csv"),
             row.names = FALSE)
   
   # Summary: how many significant pathways per category
@@ -1590,7 +1782,9 @@ if (!is.null(gsea_cp) && nrow(as.data.frame(gsea_cp)) > 0) {
   message("No significant C2:CP GSEA results (tumor vs normal).")
 }
 
+# ============================================================================
 # ---- 6.7.5  MSigDB C2:CGP (chemical & genetic perturbations) — GSEA ----
+# ============================================================================
 # Includes many cancer-derived expression signatures from specific tumour studies.
 # MSigDB C2:CGP (chemical and genetic perturbations): a large collection
 # (~3,400 sets) of expression signatures from published studies, including
@@ -1612,7 +1806,7 @@ gsea_cgp <- tryCatch({
 
 if (!is.null(gsea_cgp) && nrow(as.data.frame(gsea_cgp)) > 0) {
   write.csv(as.data.frame(gsea_cgp),
-            file.path(OUTDIR, "GSEA_C2_CGP_tumor_vs_normal.csv"),
+            file.path(SEC6_DIR, "GSEA_C2_CGP_tumor_vs_normal.csv"),
             row.names = FALSE)
   # Show top 25 (CGP is large, many hits expected)
   print(dotplot(gsea_cgp, showCategory = 25, split = ".sign") +
@@ -1622,7 +1816,9 @@ if (!is.null(gsea_cgp) && nrow(as.data.frame(gsea_cgp)) > 0) {
   message("No significant C2:CGP GSEA results (tumor vs normal).")
 }
 
+# ============================================================================
 # ---- 6.7.6  Disease Ontology (DO) enrichment — ORA ----
+# ============================================================================
 # Tests whether DE genes are enriched for specific disease terms (ENTREZ IDs).
 ora_do_up <- tryCatch({
   DOSE::enrichDO(
@@ -1650,17 +1846,19 @@ ora_do_down <- tryCatch({
 
 if (!is.null(ora_do_up) && nrow(as.data.frame(ora_do_up)) > 0) {
   write.csv(as.data.frame(ora_do_up),
-            file.path(OUTDIR, "DO_Disease_Ontology_UP.csv"), row.names = FALSE)
+            file.path(SEC6_DIR, "DO_Disease_Ontology_UP.csv"), row.names = FALSE)
   print(dotplot(ora_do_up, showCategory = 20) + ggtitle("Disease Ontology ORA (UP)"))
 } else message("No significant Disease Ontology enrichment for UP genes.")
 
 if (!is.null(ora_do_down) && nrow(as.data.frame(ora_do_down)) > 0) {
   write.csv(as.data.frame(ora_do_down),
-            file.path(OUTDIR, "DO_Disease_Ontology_DOWN.csv"), row.names = FALSE)
+            file.path(SEC6_DIR, "DO_Disease_Ontology_DOWN.csv"), row.names = FALSE)
   print(dotplot(ora_do_down, showCategory = 20) + ggtitle("Disease Ontology ORA (DOWN)"))
 } else message("No significant Disease Ontology enrichment for DOWN genes.")
 
+# ============================================================================
 # ---- 6.7.7  DisGeNET (gene-disease associations) — ORA ----
+# ============================================================================
 ora_dgn_up <- tryCatch({
   DOSE::enrichDGN(
     gene          = up_entrez,
@@ -1685,21 +1883,22 @@ ora_dgn_down <- tryCatch({
 
 if (!is.null(ora_dgn_up) && nrow(as.data.frame(ora_dgn_up)) > 0) {
   write.csv(as.data.frame(ora_dgn_up),
-            file.path(OUTDIR, "DisGeNET_UP.csv"), row.names = FALSE)
+            file.path(SEC6_DIR, "DisGeNET_UP.csv"), row.names = FALSE)
   print(dotplot(ora_dgn_up, showCategory = 20) + ggtitle("DisGeNET ORA (UP)"))
 } else message("No significant DisGeNET enrichment for UP genes.")
 
 if (!is.null(ora_dgn_down) && nrow(as.data.frame(ora_dgn_down)) > 0) {
   write.csv(as.data.frame(ora_dgn_down),
-            file.path(OUTDIR, "DisGeNET_DOWN.csv"), row.names = FALSE)
+            file.path(SEC6_DIR, "DisGeNET_DOWN.csv"), row.names = FALSE)
   print(dotplot(ora_dgn_down, showCategory = 20) + ggtitle("DisGeNET ORA (DOWN)"))
 } else message("No significant DisGeNET enrichment for DOWN genes.")
 
 
 # ============================================================================
-# 6.8  LEADING EDGE ANALYSIS — Identify core pathway-driving genes and
-#      collapse redundant pathways into non-redundant functional themes
+# ---- 6.8  Leading edge analysis ----
 # ============================================================================
+# Identify core pathway-driving genes and collapse redundant pathways into
+# non-redundant functional themes.
 # The leading edge of a GSEA result is the subset of genes that contribute
 # most to the enrichment signal (those appearing before the running-sum
 # peak).  Pathways that share many leading edge genes are functionally
@@ -1714,7 +1913,7 @@ if (!is.null(ora_dgn_down) && nrow(as.data.frame(ora_dgn_down)) > 0) {
 #   5. Report the core genes that recur across multiple pathways
 # ============================================================================
 
-library(igraph)  # for graph-based community detection
+# igraph (graph-based community detection) is already loaded in Section 0.
 
 # -- Helper function: extract leading edge genes from a GSEA result object --
 extract_leading_edge <- function(gsea_obj, label_prefix = "") {
@@ -1755,7 +1954,9 @@ message("Leading edge analysis: ", dplyr::n_distinct(le_all$pathway),
         " significant pathways across all GSEA databases, ",
         dplyr::n_distinct(le_all$gene), " unique leading edge genes")
 
+# ============================================================================
 # ---- 6.8.1  Core recurrent genes (appear in many pathways) ----
+# ============================================================================
 # Genes that drive enrichment across many pathways are the most
 # functionally important players in the tumour phenotype.
 
@@ -1770,7 +1971,7 @@ gene_frequency <- le_all %>%
 top_le_genes <- head(gene_frequency, 50)
 
 write.csv(gene_frequency,
-          file.path(OUTDIR, "leading_edge_gene_frequency_all_GSEA.csv"),
+          file.path(SEC6_DIR, "leading_edge_gene_frequency_all_GSEA.csv"),
           row.names = FALSE)
 
 message("\nTop 20 most recurrent leading edge genes:")
@@ -1788,7 +1989,9 @@ print(
          x = "", y = "Number of pathways containing gene in leading edge")
 )
 
+# ============================================================================
 # ---- 6.8.2  Jaccard clustering of pathways ----
+# ============================================================================
 # Compute pairwise Jaccard similarity between pathway leading edge
 # gene sets, then cluster to identify non-redundant functional themes.
 
@@ -1860,10 +2063,10 @@ if (length(le_sets) >= 5) {
     dplyr::ungroup()
   
   write.csv(pathway_clusters,
-            file.path(OUTDIR, "leading_edge_pathway_clusters.csv"),
+            file.path(SEC6_DIR, "leading_edge_pathway_clusters.csv"),
             row.names = FALSE)
   write.csv(representatives,
-            file.path(OUTDIR, "leading_edge_representative_pathways.csv"),
+            file.path(SEC6_DIR, "leading_edge_representative_pathways.csv"),
             row.names = FALSE)
   
   message("\n", n_pw, " significant pathways collapsed into ",
@@ -1904,7 +2107,7 @@ if (length(le_sets) >= 5) {
 
 
 # ============================================================================
-# 6.9  MULTI-EVIDENCE CONVERGENCE SCORING
+# ---- 6.9  Multi-evidence convergence scoring ----
 # ============================================================================
 # Pathways significant across multiple independent databases/methods are far
 # more trustworthy than those found in a single analysis.
@@ -1923,7 +2126,9 @@ if (length(le_sets) >= 5) {
 #   https://doi.org/10.1038/s41467-019-13983-9
 # ============================================================================
 
+# ============================================================================
 # ---- 6.9.0  Package check ----
+# ============================================================================
 if (!requireNamespace("ActivePathways", quietly = TRUE)) {
   message("Installing ActivePathways from CRAN...")
   install.packages("ActivePathways")
@@ -1975,14 +2180,16 @@ message("Multi-evidence convergence: ", nrow(all_sig), " significant hits across
         dplyr::n_distinct(all_sig$source), " analysis sources")
 
 write.csv(all_sig,
-          file.path(OUTDIR, "all_significant_pathways_pooled.csv"),
+          file.path(SEC6_DIR, "all_significant_pathways_pooled.csv"),
           row.names = FALSE)
 
 # ============================================================================
 # ---- 6.9.2  ActivePathways: statistically principled convergence ----
 # ============================================================================
 
+# ============================================================================
 # ---- Build pathway × source p-value matrix from all_sig ----
+# ============================================================================
 pval_wide <- all_sig %>%
   dplyr::select(pathway_id, source, p.adjust) %>%
   dplyr::group_by(pathway_id, source) %>%
@@ -1993,7 +2200,9 @@ pval_mat <- as.matrix(pval_wide[, -1])
 rownames(pval_mat) <- pval_wide$pathway_id
 storage.mode(pval_mat) <- "numeric"
 
-# ---- Gene set union für ActivePathways (defensiv) ----
+# ============================================================================
+# ---- Gene set union for ActivePathways (defensive construction) ----
+# ============================================================================
 if (!exists("h_t2g")) {
   message("h_t2g nicht gefunden – lade Hallmark neu...")
   h_t2g <- msigdbr::msigdbr(species = "Homo sapiens", category = "H") %>%
@@ -2050,7 +2259,7 @@ ap_results <- tryCatch(
 )
 if (!is.null(ap_results) && nrow(ap_results) > 0) {
   write.csv(as.data.frame(ap_results),
-            file.path(OUTDIR, "ActivePathways_convergence_results.csv"),
+            file.path(SEC6_DIR, "ActivePathways_convergence_results.csv"),
             row.names = FALSE)
   message("ActivePathways: ", nrow(ap_results),
           " pathways with multi-source convergence (adjusted p < 0.05)")
@@ -2139,7 +2348,7 @@ convergence <- theme_evidence %>%
   dplyr::arrange(desc(n_sources), desc(n_pathways))
 
 write.csv(convergence,
-          file.path(OUTDIR, "multi_evidence_convergence_scores_heuristic.csv"),
+          file.path(SEC6_DIR, "multi_evidence_convergence_scores_heuristic.csv"),
           row.names = FALSE)
 
 message("\nHeuristic convergence ranking (biological themes):")
@@ -2238,7 +2447,7 @@ if (exists("le_all") && nrow(le_all) > 0) {
   }
   
   write.csv(priority_ranking,
-            file.path(OUTDIR, "pathway_priority_ranking_final.csv"),
+            file.path(SEC6_DIR, "pathway_priority_ranking_final.csv"),
             row.names = FALSE)
   
   message("\n========================================")
@@ -2288,19 +2497,19 @@ if (exists("le_all") && nrow(le_all) > 0) {
   print(as.data.frame(convergence))
 }
 
-############################################################
-##                                                        ##
-##  SECTION 7 — SUPERVISED TUMOR SUBGROUP ANALYSIS        ##
-##                                                        ##
-############################################################
+##############################################################################
+##                                                                          ##
+##  SECTION 7 — SUPERVISED TUMOR SUBGROUP ANALYSIS                          ##
+##                                                                          ##
+##############################################################################
 
 # Analyses restricted to TUMOR samples only, leveraging
 # the known Diagnosis labels (ACC, ACA, ACX) for supervised
 # comparisons, trend tests, and adrenal zonation inference.
 
-# ==========================================================
+# ============================================================================
 # ---- 7.0  Subset to tumor samples ----
-# ==========================================================
+# ============================================================================
 # Subset to tumor samples only for all Section 7 analyses.
 # droplevels() removes the unused "normal" factor level to avoid
 # empty groups in downstream model matrices and plots.
@@ -2320,9 +2529,9 @@ z_t         <- z_score_normalized_data[, tumor_ids, drop = FALSE]
 stopifnot(ncol(expr_log2_t) == nrow(pheno_t))
 stopifnot(identical(colnames(expr_log2_t), pheno_t$.sample_id))
 
-# ==========================================================
+# ============================================================================
 # ---- 7.1  Most discriminating proteins (F-test: ACC/ACA/ACX) ----
-# ==========================================================
+# ============================================================================
 # One-way ANOVA-like moderated F-test via limma to identify
 # proteins with significant expression differences among subgroups.
 
@@ -2380,7 +2589,7 @@ disc_F <- topTableF(fit3, number = Inf, adjust.method = "BH") %>%
   left_join(protein_annot_filt, by = "ProteinID") %>%
   mutate(Label = ifelse(!is.na(SYMBOL) & SYMBOL != "", SYMBOL, ProteinID))
 
-write.csv(disc_F, file.path(OUTDIR, "TUMOR_ACC_ACA_ACX_discriminating_Ftest.csv"), row.names = FALSE)
+write.csv(disc_F, file.path(SEC7_DIR, "TUMOR_ACC_ACA_ACX_discriminating_Ftest.csv"), row.names = FALSE)
 
 # Show top 30 discriminators
 print(disc_F %>% dplyr::select(ProteinID, SYMBOL, F, P.Value, adj.P.Val) %>% dplyr::slice_head(n = 30))
@@ -2435,13 +2644,13 @@ names(pairwise_tables) <- colnames(cm3)
 # Save pairwise results
 for (nm in names(pairwise_tables)) {
   write.csv(pairwise_tables[[nm]],
-            file.path(OUTDIR, paste0("TUMOR_pairwise_", nm, ".csv")),
+            file.path(SEC7_DIR, paste0("TUMOR_pairwise_", nm, ".csv")),
             row.names = FALSE)
 }
 
-# ==========================================================
+# ============================================================================
 # ---- 7.2  ACC vs ACA — Volcano plot + GSEA ----
-# ==========================================================
+# ============================================================================
 # Volcano plot for the ACC-vs-ACA contrast, plus GSEA using
 # GO Biological Process and Reactome pathway databases.
 
@@ -2457,7 +2666,7 @@ res_acc_aca <- pairwise_tables[["ACC_vs_ACA"]] %>%
   )
 
 # Save for reference
-write.csv(res_acc_aca, file.path(OUTDIR, "TUMOR_pairwise_ACC_vs_ACA.csv"), row.names = FALSE)
+write.csv(res_acc_aca, file.path(SEC7_DIR, "TUMOR_pairwise_ACC_vs_ACA.csv"), row.names = FALSE)
 
 # Label 15 most significant up + 15 most significant down by adj.P.Val
 top15_up_acc_aca <- res_acc_aca %>%
@@ -2536,7 +2745,9 @@ geneList_sym <- geneList_sym[ord]
 geneList_sym <- geneList_sym[!duplicated(names(geneList_sym))]
 # Sort decreasing as required by gse* functions
 geneList_sym <- sort(geneList_sym, decreasing = TRUE)
+# ============================================================================
 # ---- GO GSEA (BP) using SYMBOL ranks ----
+# ============================================================================
 gsea_go_bp_acc_aca <- tryCatch({
   clusterProfiler::gseGO(
     geneList     = geneList_sym,
@@ -2556,14 +2767,16 @@ gsea_go_bp_acc_aca <- tryCatch({
 })
 if (!is.null(gsea_go_bp_acc_aca) && nrow(as.data.frame(gsea_go_bp_acc_aca)) > 0) {
   write.csv(as.data.frame(gsea_go_bp_acc_aca),
-            file.path("GSEA_GO_BP_ACC_vs_ACA.csv"),
+            file.path(SEC7_DIR, "GSEA_GO_BP_ACC_vs_ACA.csv"),
             row.names = FALSE)
   print(dotplot(gsea_go_bp_acc_aca, showCategory = 20) +
           ggtitle("GSEA GO BP: ACC vs ACA (ranked)"))
 } else {
   message("No GO BP GSEA results (ACC vs ACA) to plot/save.")
 }
+# ============================================================================
 # ---- Reactome GSEA requires ENTREZ IDs ----
+# ============================================================================
 sym2entrez_map <- clusterProfiler::bitr(
   names(geneList_sym),
   fromType = "SYMBOL",
@@ -2598,7 +2811,7 @@ if (!is.null(gsea_reactome_acc_aca) && nrow(as.data.frame(gsea_reactome_acc_aca)
   gsea_reactome_acc_aca <- setReadable(gsea_reactome_acc_aca, OrgDb = org.Hs.eg.db, keyType = "ENTREZID")
   
   write.csv(as.data.frame(gsea_reactome_acc_aca),
-            file.path("GSEA_Reactome_ACC_vs_ACA.csv"),
+            file.path(SEC7_DIR, "GSEA_Reactome_ACC_vs_ACA.csv"),
             row.names = FALSE)
   
   print(dotplot(gsea_reactome_acc_aca, showCategory = 20) +
@@ -2607,9 +2820,9 @@ if (!is.null(gsea_reactome_acc_aca) && nrow(as.data.frame(gsea_reactome_acc_aca)
   message("No Reactome GSEA results (ACC vs ACA) to plot/save.")
 }
 
-# ==========================================================
+# ============================================================================
 # ---- 7.3  Trend test: ACA → ACX → ACC (ordinal limma) ----
-# ==========================================================
+# ============================================================================
 # Fit a linear limma model with numeric ordinal coding
 # (ACA = 1, ACX = 2, ACC = 3) to detect monotonic expression
 # trends across the progression axis.
@@ -2651,7 +2864,7 @@ trend_res <- topTable(fit_trend, coef = "Ordinal", number = Inf, adjust = "BH") 
     Direction = ifelse(logFC > 0, "Increasing (ACA→ACC)", "Decreasing (ACA→ACC)")
   )
 
-write.csv(trend_res, file.path("TUMOR_trend_ACA_ACX_ACC_limma.csv"), row.names = FALSE)
+write.csv(trend_res, file.path(SEC7_DIR, "TUMOR_trend_ACA_ACX_ACC_limma.csv"), row.names = FALSE)
 
 # Show the strongest monotonic proteins (by FDR)
 print(trend_res %>% dplyr::select(ProteinID, SYMBOL, logFC, t, P.Value, adj.P.Val, Direction) %>% dplyr::slice_head(n = 30))
@@ -2760,9 +2973,9 @@ print(
 )
 
 
-# ==========================================================
-# GRADIENT PC PROTEIN LOADINGS
-# ==========================================================
+# ============================================================================
+# ---- 7.3.1  GRADIENT PC PROTEIN LOADINGS ----
+# ============================================================================
 # Extract top loading proteins for PCs with significant
 # malignancy gradient (BH-adj p < 0.05)
 
@@ -2801,7 +3014,7 @@ for (i in seq_len(nrow(sig_pcs))) {
   all_loadings[[pc_name]] <- ld
   
   # Save full loading table
-  write.csv(ld, file.path(paste0("7.3_", pc_name, "_loadings_gradient.csv")),
+  write.csv(ld, file.path(SEC7_DIR, paste0("7.3_", pc_name, "_loadings_gradient.csv")),
             row.names = FALSE)
   
   # Top proteins by direction
@@ -2882,9 +3095,9 @@ for (i in seq_len(nrow(sig_pcs))) {
   }
 }
 
-# ==========================================================
-# COMBINED GRADIENT LOADINGS: overlap between significant PCs
-# ==========================================================
+# ============================================================================
+# ---- 7.3.2  COMBINED GRADIENT LOADINGS: overlap between significant PCs ----
+# ============================================================================
 if (length(all_loadings) >= 2) {
   
   # Top 50 per PC per direction
@@ -2909,7 +3122,7 @@ if (length(all_loadings) >= 2) {
   if (nrow(overlap) > 0) {
     message("\nProteins in top loadings of multiple gradient PCs:")
     print(as.data.frame(overlap))
-    write.csv(overlap, file.path(OUTDIR, "7.3_gradient_PC_overlap_proteins.csv"),
+    write.csv(overlap, file.path(SEC7_DIR, "7.3_gradient_PC_overlap_proteins.csv"),
               row.names = FALSE)
   }
   
@@ -2954,9 +3167,9 @@ if (length(all_loadings) >= 2) {
   }
 }
 
-# ==========================================================
-# GO/Reactome enrichment on gradient-driving proteins
-# ==========================================================
+# ============================================================================
+# ---- 7.3.3  GO/Reactome enrichment on gradient-driving proteins ----
+# ============================================================================
 for (i in seq_len(nrow(sig_pcs))) {
   pc_name <- sig_pcs$PC[i]
   ld <- all_loadings[[pc_name]]
@@ -2988,7 +3201,7 @@ for (i in seq_len(nrow(sig_pcs))) {
     
     if (!is.null(go_res) && nrow(as.data.frame(go_res)) > 0) {
       write.csv(as.data.frame(go_res),
-                file.path(paste0("7.3_", pc_name, "_GO_BP_", dir, "_ACA_ACC.csv")),
+                file.path(SEC7_DIR, paste0("7.3_", pc_name, "_GO_BP_", dir, "_ACA_ACC.csv")),
                 row.names = FALSE)
       print(dotplot(go_res, showCategory = 15) +
               ggtitle(paste0("GO BP: ", pc_name, " ", dir, " ACA->ACC")))
@@ -3007,13 +3220,15 @@ message("\nBest gradient PC: ", best_pc, " (rho = ",
 pheno_3$Pseudotime_PC1 <- pca$x[, 1]
 pheno_3$Pseudotime_best <- pca$x[, best_idx]
 
-# ==========================================================
+# ============================================================================
 # ---- 7.4  Adrenal zonation inference ----
-# ==========================================================
+# ============================================================================
 # Infer the cortical zone-of-origin for each tumour sample
 # using curated marker gene panels for ZG, ZF, ZR, Medulla,
 # and pan-cortical identity.  Includes ternary composition plots.
+# ============================================================================
 # ---- Curated zone-specific marker panels ----
+# ============================================================================
 # Expanded marker panels based on published zone-specific transcriptomics
 # and immunohistochemistry studies (references inline).
 
@@ -3147,7 +3362,9 @@ CORTEX_markers <- c(
 
 DX_COLS <- c(ACC = "deepskyblue", ACA = "orange", ACX = "darkgreen")
 
+# ============================================================================
 # ---- Tumor-only subset ----
+# ============================================================================
 pheno_zone <- pheno_a %>%
   dplyr::filter(Group == "tumor") %>%
   dplyr::mutate(
@@ -3199,7 +3416,9 @@ score_markers <- function(markers, mat, annot_tbl, min_k = 2) {
   colMeans(mat[sel, , drop = FALSE], na.rm = TRUE)
 }
 
+# ============================================================================
 # ---- Softmax helpers ----
+# ============================================================================
 # Convert raw zone scores to proportions via softmax transformation.
 softmax <- function(x) {
   x <- as.numeric(x)
@@ -3358,7 +3577,7 @@ zone_comp_df <- tibble::tibble(
   dplyr::left_join(pheno_zone, by = c("Sample" = ".sample_id"))
 
 # Always save raw scores (helps debugging)
-write.csv(zone_comp_df, file.path(OUTDIR, "Tumor_zone_scores_raw_ZG_ZF_ZR.csv"), row.names = FALSE)
+write.csv(zone_comp_df, file.path(SEC7_DIR, "Tumor_zone_scores_raw_ZG_ZF_ZR.csv"), row.names = FALSE)
 
 # 3) If any zone has 0 detected markers, composition/ternary are not meaningful
 if (length(sel_ZG_comp) < 1 || length(sel_ZF_comp) < 1 || length(sel_ZR_comp) < 1) {
@@ -3396,7 +3615,7 @@ if (length(sel_ZG_comp) < 1 || length(sel_ZF_comp) < 1 || length(sel_ZR_comp) < 
   print(summary(zone_comp_df$pZG + zone_comp_df$pZF + zone_comp_df$pZR))
   
   # Save proportions
-  write.csv(zone_comp_df, file.path(OUTDIR, "Tumor_zone_composition_ZG_ZF_ZR.csv"), row.names = FALSE)
+  write.csv(zone_comp_df, file.path(SEC7_DIR, "Tumor_zone_composition_ZG_ZF_ZR.csv"), row.names = FALSE)
   
   # 5) Build diagnosis-index labels (ACA_01 etc.) in sorted order
   sample_levels <- zone_comp_df %>%
@@ -3459,11 +3678,11 @@ if (length(sel_ZG_comp) < 1 || length(sel_ZF_comp) < 1 || length(sel_ZR_comp) < 
 
 
 
-############################################################
-##                                                        ##
-##  SECTION 8 — UNSUPERVISED TUMOR SUBGROUP DISCOVERY     ##
-##                                                        ##
-############################################################
+##############################################################################
+##                                                                          ##
+##  SECTION 8 — UNSUPERVISED TUMOR SUBGROUP DISCOVERY                       ##
+##                                                                          ##
+##############################################################################
 #
 # Strategy overview:
 #   8.1  Prepare clustering input (all proteins, tumor-only)
@@ -3483,9 +3702,9 @@ if (length(sel_ZG_comp) < 1 || length(sel_ZF_comp) < 1 || length(sel_ZR_comp) < 
 
 message("\n======== Section 8: Unsupervised tumor subgroup discovery ========\n")
 
-# ==========================================================
+# ============================================================================
 # ---- 8.0  Reuse tumor-only objects from Section 7 ----
-# ==========================================================
+# ============================================================================
 # Available: pheno_t, tumor_ids, expr_log2_t, z_t, protein_annot_filt
 stopifnot(ncol(expr_log2_t) == nrow(pheno_t))
 stopifnot(identical(colnames(expr_log2_t), pheno_t$.sample_id))
@@ -3507,9 +3726,9 @@ pheno_t <- pheno_t %>%
 message("Tumor Dx3 distribution:")
 print(table(pheno_t$Dx3, useNA = "ifany"))
 
-# ==========================================================
+# ============================================================================
 # ---- 8.1  Prepare clustering input ----
-# ==========================================================
+# ============================================================================
 # Clustering runs on ALL proteins (tumor-only z-score matrix).
 # This preserves the full biological signal — no risk of dropping
 # moderately variable but biologically important proteins.
@@ -3537,15 +3756,16 @@ mads <- mads[is.finite(mads)]
 top_features_hm <- names(sort(mads, decreasing = TRUE))[1:min(N_TOP_FEATURES_HEATMAP, length(mads))]
 message("Top MAD features reserved for heatmap display: ", length(top_features_hm))
 
-# ==========================================================
+# ============================================================================
 # ---- 8.2  Consensus clustering (CCP, k = 2..6) ----
-# ==========================================================
+# ============================================================================
+# ConsensusClusterPlus resamples the data many times to assess how stably
+# samples co-cluster; output guides the choice of k (CHOSEN_K).
 
 message("\n---- 8.2 Consensus clustering (k = 2..6) ----")
 
-# Create dedicated output directory for CCP results (it generates many PNGs)
-CCP_DIR <- file.path(OUTDIR, "ConsensusClusterPlus")
-dir.create(CCP_DIR, showWarnings = FALSE, recursive = TRUE)
+# CCP_DIR (ConsensusClusterPlus output, many PNGs) is defined centrally in
+# Section 0.1b as a subfolder of SEC8_DIR.
 
 set.seed(42)
 # ConsensusClusterPlus runs repeated sub-sampling (80% of samples per iteration)
@@ -3598,9 +3818,11 @@ print(round(cdf_areas, 2))
 message("Relative change in CDF area (delta):")
 print(round(delta_area, 4))
 
-# ==========================================================
+# ============================================================================
 # ---- 8.3  NMF rank survey (k = 2..6) ----
-# ==========================================================
+# ============================================================================
+# Non-negative matrix factorisation as an orthogonal check on cluster number;
+# cophenetic/dispersion metrics across ranks are compared to the CCP solution.
 
 message("\n---- 8.3 NMF rank survey (k = 2..6) ----")
 
@@ -3622,11 +3844,11 @@ nmf_survey <- nmf(
 # Save summary metrics
 nmf_measures <- summary(nmf_survey)
 write.csv(as.data.frame(nmf_measures),
-          file.path(OUTDIR, "NMF_rank_survey_metrics.csv"),
+          file.path(SEC8_DIR, "NMF_rank_survey_metrics.csv"),
           row.names = FALSE)
 
 # Plot cophenetic, dispersion, silhouette, etc.
-pdf(file.path(OUTDIR, "NMF_rank_survey_plots.pdf"), width = 10, height = 6)
+pdf(file.path(SEC8_DIR, "NMF_rank_survey_plots.pdf"), width = 10, height = 6)
 print(plot(nmf_survey))
 dev.off()
 message("NMF rank survey complete.")
@@ -3638,11 +3860,13 @@ names(coph) <- paste0("k=", 2:6)
 message("NMF cophenetic correlation by rank:")
 print(round(coph, 4))
 
-# ==========================================================
+# ============================================================================
 # ---- 8.4  Assign clusters at chosen k + silhouette ----
-# ==========================================================
+# ============================================================================
 
+# ============================================================================
 # ---- Choose k (manual override or heuristic) ----
+# ============================================================================
 # You should inspect the CCP and NMF outputs to make a final decision.
 # Here we provide a heuristic: pick the k with the best combined evidence.
 # For an automated default, we use k where CCP delta area is smallest
@@ -3696,7 +3920,7 @@ consensus_dist <- as.dist(1 - consensus_mat)
 
 sil <- silhouette(cluster_assignments, consensus_dist)
 
-pdf(file.path(OUTDIR, paste0("Silhouette_k", CHOSEN_K, ".pdf")), width = 8, height = 6)
+pdf(file.path(SEC8_DIR, paste0("Silhouette_k", CHOSEN_K, ".pdf")), width = 8, height = 6)
 plot(sil, col = RColorBrewer::brewer.pal(CHOSEN_K, "Set2")[cluster_assignments],
      main = paste0("Silhouette plot (k = ", CHOSEN_K, ", consensus distance)"),
      border = NA)
@@ -3713,7 +3937,7 @@ sil_df <- data.frame(
   Cluster = pheno_t$Cluster_CCP,
   SilWidth = sil[, "sil_width"]
 )
-write.csv(sil_df, file.path(OUTDIR, paste0("Silhouette_data_k", CHOSEN_K, ".csv")),
+write.csv(sil_df, file.path(SEC8_DIR, paste0("Silhouette_data_k", CHOSEN_K, ".csv")),
           row.names = FALSE)
 
 # Colour palettes (used across Sections 8.5–8.13)
@@ -3722,9 +3946,9 @@ names(cluster_pal) <- levels(pheno_t$Cluster_CCP)
 
 dx_pal <- c(ACC = "deepskyblue", ACA = "orange", ACX = "darkgreen")
 
-# ==========================================================
+# ============================================================================
 # ---- 8.5  UMAP & PCA visualisation of clusters ----
-# ==========================================================
+# ============================================================================
 
 message("\n---- 8.5 UMAP & PCA colored by cluster ----")
 
@@ -3739,7 +3963,9 @@ umap_clust_df <- umap_clust_df %>%
   left_join(pheno_t %>% dplyr::select(.sample_id, Cluster_CCP, Dx3),
             by = c("Sample" = ".sample_id"))
 
+# ============================================================================
 # ---- 8.5a  UMAP coloured by Cluster ----
+# ============================================================================
 print(
   ggplot(umap_clust_df, aes(x = UMAP1, y = UMAP2, color = Cluster_CCP)) +
     geom_point(size = 3.5, alpha = 0.85) +
@@ -3752,7 +3978,9 @@ print(
           plot.title = element_text(size = 12))
 )
 
+# ============================================================================
 # ---- 8.5b  UMAP coloured by Diagnosis ----
+# ============================================================================
 print(
   ggplot(umap_clust_df, aes(x = UMAP1, y = UMAP2, color = Dx3)) +
     geom_point(size = 3.5, alpha = 0.85) +
@@ -3765,7 +3993,9 @@ print(
           plot.title = element_text(size = 12))
 )
 
+# ============================================================================
 # ---- 8.5c  UMAP overlay (cluster colour + diagnosis shape) ----
+# ============================================================================
 print(
   ggplot(umap_clust_df, aes(x = UMAP1, y = UMAP2,
                             color = Cluster_CCP, shape = Dx3)) +
@@ -3781,7 +4011,9 @@ print(
           plot.title = element_text(size = 12))
 )
 
+# ============================================================================
 # ---- 8.5d  PCA coloured by Cluster ----
+# ============================================================================
 pca_clust <- prcomp(t(z_clust), scale. = FALSE)
 pca_ve <- round(100 * summary(pca_clust)$importance[2, 1:2], 1)
 
@@ -3811,13 +4043,15 @@ print(
 umap_export <- umap_clust_df %>%
   dplyr::select(Sample, UMAP1, UMAP2, Cluster_CCP, Dx3)
 write.csv(umap_export,
-          file.path(OUTDIR, paste0("UMAP_coordinates_k", CHOSEN_K, ".csv")),
+          file.path(SEC8_DIR, paste0("UMAP_coordinates_k", CHOSEN_K, ".csv")),
           row.names = FALSE)
 
 
-# ==========================================================
+# ============================================================================
 # ---- 8.6  Cluster heatmap with clinical annotation ----
-# ==========================================================
+# ============================================================================
+# Top variable proteins shown as a heatmap with cluster and clinical tracks,
+# to read off which protein programs distinguish the unsupervised clusters.
 
 message("\n---- 8.6 Cluster heatmap ----")
 
@@ -3858,9 +4092,11 @@ pheatmap(
 )
 
 
-# ==========================================================
+# ============================================================================
 # ---- 8.7  Cluster-defining proteins (limma one-vs-rest) ----
-# ==========================================================
+# ============================================================================
+# limma one-vs-rest contrasts per cluster identify the proteins most specific
+# to each cluster; results feed the marker heatmap and IHC-panel selection.
 
 message("\n---- 8.7 Cluster-defining proteins (limma) ----")
 
@@ -3901,7 +4137,7 @@ for (i in seq_along(cluster_levels)) {
   cluster_marker_tables[[cl]] <- tt
   
   write.csv(tt,
-            file.path(OUTDIR, paste0("Cluster_markers_", cl, "_vs_rest.csv")),
+            file.path(SEC8_DIR, paste0("Cluster_markers_", cl, "_vs_rest.csv")),
             row.names = FALSE)
   
   n_sig <- sum(tt$adj.P.Val < 0.05 & abs(tt$logFC) > 0.5, na.rm = TRUE)
@@ -3911,10 +4147,12 @@ for (i in seq_along(cluster_levels)) {
 # Combined marker table
 all_cluster_markers <- bind_rows(cluster_marker_tables)
 write.csv(all_cluster_markers,
-          file.path(OUTDIR, "Cluster_markers_all_combined.csv"),
+          file.path(SEC8_DIR, "Cluster_markers_all_combined.csv"),
           row.names = FALSE)
 
+# ============================================================================
 # ---- Heatmap of top N markers per cluster ----
+# ============================================================================
 TOP_MARKERS_PER_CLUSTER <- 20
 
 top_marker_ids <- lapply(cluster_marker_tables, function(tt) {
@@ -3994,9 +4232,9 @@ if (length(all_marker_ids) >= 5) {
   message("Too few significant markers for cluster marker heatmap.")
 }
 
-# ==========================================================
+# ============================================================================
 # ---- 8.8  Clinical association tests ----
-# ==========================================================
+# ============================================================================
 #
 # For each clinical variable: stacked bar (proportion) per cluster +
 # Fisher's exact or Kruskal-Wallis test.  All coding follows the
@@ -4041,7 +4279,9 @@ plot_violin_kw <- function(pheno_df, var, label, p_val) {
   )
 }
 
+# ============================================================================
 # ---- Derive all clinical variables on pheno_t ----
+# ============================================================================
 
 # 8.8.5  Functional activity  (Functional_activ: 1=Non-functional, 2=Functional, 9=unknown)
 pheno_t <- pheno_t %>%
@@ -4141,7 +4381,9 @@ pheno_t <- pheno_t %>%
 pheno_t <- pheno_t %>%
   dplyr::mutate(Ki67_num = suppressWarnings(as.numeric(as.character(Ki67_index))))
 
+# ============================================================================
 # ---- Define colour palettes ----
+# ============================================================================
 fa_pal      <- c("Non-functional" = "#377EB8", "Functional" = "#E41A1C")
 endo_pal    <- c("Non-functional" = "#377EB8", "Virilization" = "#FF7F00",
                  "Cushing syndrome" = "#4DAF4A", "Combined" = "#984EA3")
@@ -4151,7 +4393,9 @@ cog_pal     <- setNames(RColorBrewer::brewer.pal(4, "YlOrRd"), paste0("COG ", 1:
 vasc_pal    <- c(No = "#74C476", Uncertain = "#FEC44F", Yes = "#E41A1C")
 necrosis_pal <- c(Absent = "#74ADD1", Present = "#D73027")
 
+# ============================================================================
 # ---- Helper: run Fisher test safely ----
+# ============================================================================
 run_fisher <- function(cluster_vec, group_vec) {
   tbl <- table(Cluster = cluster_vec, Group = group_vec)
   tbl <- tbl[, colSums(tbl) > 0, drop = FALSE]
@@ -4161,7 +4405,9 @@ run_fisher <- function(cluster_vec, group_vec) {
   if (is.null(res)) NA_real_ else res$p.value
 }
 
+# ============================================================================
 # ---- Helper: run Kruskal-Wallis safely ----
+# ============================================================================
 run_kw <- function(cluster_vec, num_vec) {
   df <- data.frame(c = cluster_vec, v = num_vec)
   df <- df[is.finite(df$v), ]
@@ -4169,9 +4415,9 @@ run_kw <- function(cluster_vec, num_vec) {
   kruskal.test(v ~ c, data = df)$p.value
 }
 
-# ==========================================================================
+# ============================================================================
 # ---- 8.8.1  Alluvial: Cluster ↔ Diagnosis ----
-# ==========================================================================
+# ============================================================================
 message("\n---- 8.8.1 Alluvial: Cluster <-> Diagnosis ----")
 
 clinical_assoc <- list()
@@ -4206,9 +4452,9 @@ if (nrow(alluv_dx) > 0) {
   )
 }
 
-# ==========================================================================
+# ============================================================================
 # ---- 8.8.2  Alluvial: Cluster ↔ Methylation group ----
-# ==========================================================================
+# ============================================================================
 message("\n---- 8.8.2 Alluvial: Cluster <-> Methylation group ----")
 
 if ("Methylierungsgruppe" %in% colnames(pheno_t)) {
@@ -4254,9 +4500,9 @@ if ("Methylierungsgruppe" %in% colnames(pheno_t)) {
   }
 }
 
-# ==========================================================================
+# ============================================================================
 # ---- 8.8.3  Cluster × Tumor stage (COG) ----
-# ==========================================================================
+# ============================================================================
 message("\n---- 8.8.3 Cluster x COG tumor stage ----")
 
 if ("COG_stadium" %in% colnames(pheno_t)) {
@@ -4266,9 +4512,9 @@ if ("COG_stadium" %in% colnames(pheno_t)) {
   plot_mosaic(pheno_t, "COG_clean", "COG Stage", cog_pal, p_cog)
 }
 
-# ==========================================================================
+# ============================================================================
 # ---- 8.8.4  Cluster × pT stage ----
-# ==========================================================================
+# ============================================================================
 message("\n---- 8.8.4 Cluster x pT stage ----")
 
 if ("pT" %in% colnames(pheno_t)) {
@@ -4288,9 +4534,9 @@ if ("pT" %in% colnames(pheno_t)) {
   plot_mosaic(pheno_t, "pT_clean", "pT stage", pt_pal, p_pt)
 }
 
-# ==========================================================================
+# ============================================================================
 # ---- 8.8.5  Cluster × Functional activity ----
-# ==========================================================================
+# ============================================================================
 message("\n---- 8.8.5 Cluster x Functional activity (1=Non-functional, 2=Functional) ----")
 
 p_fa <- run_fisher(pheno_t$Cluster_CCP, pheno_t$FuncActiv)
@@ -4298,9 +4544,9 @@ clinical_assoc$FuncActiv_Fisher_p <- p_fa
 message("Cluster x Functional activity (Fisher): p = ", signif(p_fa, 4))
 plot_mosaic(pheno_t, "FuncActiv", "Functional activity", fa_pal, p_fa)
 
-# ==========================================================================
+# ============================================================================
 # ---- 8.8.6  Cluster × Endocrine phenotype (combined) ----
-# ==========================================================================
+# ============================================================================
 message("\n---- 8.8.6 Cluster x Endocrine phenotype (combined) ----")
 
 p_endo <- run_fisher(pheno_t$Cluster_CCP, pheno_t$EndoPhenotype)
@@ -4308,9 +4554,9 @@ clinical_assoc$EndoPhenotype_Fisher_p <- p_endo
 message("Cluster x Endocrine phenotype (Fisher): p = ", signif(p_endo, 4))
 plot_mosaic(pheno_t, "EndoPhenotype", "Endocrine phenotype", endo_pal, p_endo)
 
-# ==========================================================================
+# ============================================================================
 # ---- 8.8.7  Cluster × Age category ----
-# ==========================================================================
+# ============================================================================
 message("\n---- 8.8.7 Cluster x Age category ----")
 
 p_age_cat <- run_fisher(pheno_t$Cluster_CCP, pheno_t$Age_cat)
@@ -4325,9 +4571,9 @@ message("Cluster x Age continuous (KW): p = ", signif(p_age_kw, 4))
 plot_violin_kw(pheno_t %>% dplyr::mutate(Age_at_diagnosis = Age_num),
                "Age_at_diagnosis", "Age at diagnosis (years)", p_age_kw)
 
-# ==========================================================================
+# ============================================================================
 # ---- 8.8.8  Cluster × Sex ----
-# ==========================================================================
+# ============================================================================
 message("\n---- 8.8.8 Cluster x Sex ----")
 
 p_sex <- run_fisher(pheno_t$Cluster_CCP, pheno_t$Sex_label)
@@ -4335,9 +4581,9 @@ clinical_assoc$Sex_Fisher_p <- p_sex
 message("Cluster x Sex (Fisher): p = ", signif(p_sex, 4))
 plot_mosaic(pheno_t, "Sex_label", "Sex", sex_pal, p_sex)
 
-# ==========================================================================
+# ============================================================================
 # ---- 8.8.9  Cluster × Vascular invasion ----
-# ==========================================================================
+# ============================================================================
 message("\n---- 8.8.9 Cluster x Vascular invasion ----")
 
 if ("Vascular_invasion" %in% colnames(pheno_t)) {
@@ -4347,9 +4593,9 @@ if ("Vascular_invasion" %in% colnames(pheno_t)) {
   plot_mosaic(pheno_t, "VascInv", "Vascular invasion", vasc_pal, p_vasc)
 }
 
-# ==========================================================================
+# ============================================================================
 # ---- 8.8.10  Cluster × Necrosis ----
-# ==========================================================================
+# ============================================================================
 message("\n---- 8.8.10 Cluster x Necrosis ----")
 
 if ("Necroses" %in% colnames(pheno_t)) {
@@ -4359,9 +4605,9 @@ if ("Necroses" %in% colnames(pheno_t)) {
   plot_mosaic(pheno_t, "Necrosis", "Necrosis", necrosis_pal, p_nec)
 }
 
-# ==========================================================================
+# ============================================================================
 # ---- 8.8.11  Cluster × Ki67 (violin + Kruskal-Wallis) ----
-# ==========================================================================
+# ============================================================================
 message("\n---- 8.8.11 Cluster x Ki67 ----")
 
 if ("Ki67_index" %in% colnames(pheno_t)) {
@@ -4372,9 +4618,9 @@ if ("Ki67_index" %in% colnames(pheno_t)) {
                  "Ki67_index", "Ki67 index (%)", p_ki67)
 }
 
-# ==========================================================================
+# ============================================================================
 # ---- 8.8.12  Cluster × Tumor volume (violin + Kruskal-Wallis) ----
-# ==========================================================================
+# ============================================================================
 message("\n---- 8.8.12 Cluster x Tumor volume ----")
 
 if ("Tumor_volume" %in% colnames(pheno_t)) {
@@ -4394,14 +4640,16 @@ clinical_assoc_df <- data.frame(
   stringsAsFactors = FALSE
 )
 write.csv(clinical_assoc_df,
-          file.path(OUTDIR, paste0("Cluster_clinical_associations_k", CHOSEN_K, ".csv")),
+          file.path(SEC8_DIR, paste0("Cluster_clinical_associations_k", CHOSEN_K, ".csv")),
           row.names = FALSE)
 message("\nClinical association summary:")
 print(clinical_assoc_df)
 
-# ==========================================================
+# ============================================================================
 # ---- 8.9  Survival analysis (Overall Survival) ----
-# ==========================================================
+# ============================================================================
+# Kaplan-Meier / log-rank tests asking whether the proteome partitions
+# (clusters, diagnosis, methylation group) carry prognostic information.
 
 message("\n---- 8.9 Survival analysis ----")
 
@@ -4415,7 +4663,9 @@ surv_df <- pheno_t %>%
     Death_num     = as.numeric(as.character(Death))
   )
 
+# ============================================================================
 # ---- 8.9.1 Overall Survival (OS) ----
+# ============================================================================
 os_valid <- surv_df %>%
   filter(is.finite(OS_months_num) & OS_months_num > 0 & is.finite(Death_num))
 
@@ -4456,7 +4706,9 @@ if (nrow(os_valid) >= 10) {
   message("Insufficient OS data (n = ", nrow(os_valid), "); skipping OS plot.")
 }
 
+# ============================================================================
 # ---- 8.9.2 Overall Survival by diagnostic subgroup (ACC / ACA / ACX) ----
+# ============================================================================
 message("\n---- 8.9.2 Survival by diagnostic subgroup (Dx3) ----")
 
 os_dx <- surv_df %>%
@@ -4496,7 +4748,9 @@ if (nrow(os_dx) >= 10 && dplyr::n_distinct(os_dx$Dx3) >= 2) {
           ", groups = ", dplyr::n_distinct(os_dx$Dx3), "); skipping.")
 }
 
+# ============================================================================
 # ---- 8.9.3 Overall Survival by methylation group ----
+# ============================================================================
 message("\n---- 8.9.3 Survival by methylation group ----")
 
 if ("MethGroup" %in% colnames(surv_df)) {
@@ -4543,13 +4797,15 @@ if ("MethGroup" %in% colnames(surv_df)) {
   message("MethGroup column not found in pheno_t; skipping methylation KM.")
 }
 
-# ==========================================================
+# ============================================================================
 # ---- 8.10  Pathway enrichment per cluster (cancer focus) ----
-# ==========================================================
+# ============================================================================
 
 message("\n---- 8.10 Pathway enrichment per cluster (cancer-specific focus) ----")
 
+# ============================================================================
 # ---- Prepare gene set collections (loaded once, reused per cluster) ----
+# ============================================================================
 # Pre-load gene-set collections once (reused in the per-cluster enrichment loop).
 # Using the "_8" suffix to distinguish from identically named objects in Section 6.
 h_sets_8  <- msigdbr(species = "Homo sapiens", category = "H")
@@ -4634,7 +4890,7 @@ for (cl in cluster_levels) {
     
     if (!is.null(go_res) && nrow(as.data.frame(go_res)) > 0) {
       write.csv(as.data.frame(go_res),
-                file.path(OUTDIR, paste0("Cluster_", cl, "_GO_BP_", dir, ".csv")),
+                file.path(SEC8_DIR, paste0("Cluster_", cl, "_GO_BP_", dir, ".csv")),
                 row.names = FALSE)
       print(dotplot(go_res, showCategory = 15) +
               ggtitle(paste0("GO BP (", dir, "): ", cl, " vs rest")))
@@ -4660,7 +4916,7 @@ for (cl in cluster_levels) {
     
     if (!is.null(gsea_h) && nrow(as.data.frame(gsea_h)) > 0) {
       write.csv(as.data.frame(gsea_h),
-                file.path(OUTDIR, paste0("Cluster_", cl, "_Hallmark_GSEA.csv")),
+                file.path(SEC8_DIR, paste0("Cluster_", cl, "_Hallmark_GSEA.csv")),
                 row.names = FALSE)
       print(dotplot(gsea_h, showCategory = 15, split = ".sign") +
               facet_grid(~ .sign) +
@@ -4687,7 +4943,7 @@ for (cl in cluster_levels) {
     
     if (!is.null(gsea_c6) && nrow(as.data.frame(gsea_c6)) > 0) {
       write.csv(as.data.frame(gsea_c6),
-                file.path(OUTDIR, paste0("Cluster_", cl, "_C6_oncogenic_GSEA.csv")),
+                file.path(SEC8_DIR, paste0("Cluster_", cl, "_C6_oncogenic_GSEA.csv")),
                 row.names = FALSE)
       print(dotplot(gsea_c6, showCategory = 15, split = ".sign") +
               facet_grid(~ .sign) +
@@ -4714,7 +4970,7 @@ for (cl in cluster_levels) {
     
     if (!is.null(gsea_cgp) && nrow(as.data.frame(gsea_cgp)) > 0) {
       write.csv(as.data.frame(gsea_cgp),
-                file.path(OUTDIR, paste0("Cluster_", cl, "_C2_CGP_GSEA.csv")),
+                file.path(SEC8_DIR, paste0("Cluster_", cl, "_C2_CGP_GSEA.csv")),
                 row.names = FALSE)
       # CGP is large — show top 20
       print(dotplot(gsea_cgp, showCategory = 20, split = ".sign") +
@@ -4746,7 +5002,7 @@ for (cl in cluster_levels) {
     
     if (!is.null(do_res) && nrow(as.data.frame(do_res)) > 0) {
       write.csv(as.data.frame(do_res),
-                file.path(OUTDIR, paste0("Cluster_", cl, "_DO_", dir, ".csv")),
+                file.path(SEC8_DIR, paste0("Cluster_", cl, "_DO_", dir, ".csv")),
                 row.names = FALSE)
       print(dotplot(do_res, showCategory = 15) +
               ggtitle(paste0("Disease Ontology (", dir, "): ", cl, " vs rest")))
@@ -4776,7 +5032,7 @@ for (cl in cluster_levels) {
     
     if (!is.null(dgn_res) && nrow(as.data.frame(dgn_res)) > 0) {
       write.csv(as.data.frame(dgn_res),
-                file.path(OUTDIR, paste0("Cluster_", cl, "_DisGeNET_", dir, ".csv")),
+                file.path(SEC8_DIR, paste0("Cluster_", cl, "_DisGeNET_", dir, ".csv")),
                 row.names = FALSE)
       print(dotplot(dgn_res, showCategory = 15) +
               ggtitle(paste0("DisGeNET (", dir, "): ", cl, " vs rest")))
@@ -4793,9 +5049,9 @@ for (cl in cluster_levels) {
   cluster_pathway_summary[[cl]] <- cl_summary
 }
 
-# ==================================================================
+# ============================================================================
 # ---- 8.10.7  Cross-cluster pathway comparison summary ----
-# ==================================================================
+# ============================================================================
 
 message("\n", strrep("=", 60))
 message("Cross-cluster cancer pathway summary")
@@ -4805,7 +5061,7 @@ all_pathway_summary <- bind_rows(cluster_pathway_summary)
 
 if (nrow(all_pathway_summary) > 0) {
   write.csv(all_pathway_summary,
-            file.path(OUTDIR, paste0("Cluster_pathway_summary_all_k", CHOSEN_K, ".csv")),
+            file.path(SEC8_DIR, paste0("Cluster_pathway_summary_all_k", CHOSEN_K, ".csv")),
             row.names = FALSE)
   
   # Print per-cluster top hits
@@ -4934,18 +5190,20 @@ if (nrow(all_pathway_summary) > 0) {
 
 message("\n---- Section 8.10 (cancer pathway enrichment per cluster) complete ----")
 
+# ============================================================================
 # ---- Save final cluster assignments ----
+# ============================================================================
 cluster_final <- pheno_t %>%
   dplyr::select(.sample_id, Dx3, Cluster_CCP) %>%
   left_join(sil_df, by = c(".sample_id" = "Sample"))
 
 write.csv(cluster_final,
-          file.path(OUTDIR, paste0("Cluster_assignments_k", CHOSEN_K, "_final.csv")),
+          file.path(SEC8_DIR, paste0("Cluster_assignments_k", CHOSEN_K, "_final.csv")),
           row.names = FALSE)
 
-# ==========================================================
+# ============================================================================
 # ---- 8.11  Single protein plots across proteome clusters ----
-# ==========================================================
+# ============================================================================
 
 message("\n---- 8.11 Single protein plots by proteome cluster ----")
 
@@ -4956,7 +5214,9 @@ message("\n---- 8.11 Single protein plots by proteome cluster ----")
 
 TOP_N_PER_CLUSTER_PLOT <- 5  # top markers per cluster to auto-plot
 
+# ============================================================================
 # ---- 8.11.1  Collect candidate proteins ----
+# ============================================================================
 auto_prots <- lapply(cluster_marker_tables, function(tt) {
   tt %>%
     filter(is.finite(adj.P.Val), adj.P.Val < 0.05, !is.na(SYMBOL), SYMBOL != "") %>%
@@ -4983,7 +5243,9 @@ USER_PROTS_CLUSTER <- c()  # e.g. c("IGF2R", "TP53", "CTNNB1") — add your favo
 all_prots_to_plot <- unique(c(auto_prot_df$SYMBOL, USER_PROTS_CLUSTER))
 message("Proteins to plot across clusters: ", length(all_prots_to_plot))
 
+# ============================================================================
 # ---- 8.11.2  Plotting helper function ----
+# ============================================================================
 # plot_protein_by_cluster()
 #   Violin + jitter plot of a single protein's expression across
 #   proteome clusters, with diagnosis indicated by point shape
@@ -5034,7 +5296,9 @@ plot_protein_by_cluster <- function(gene_symbol, expr_mat, pheno, annot_tbl, cl_
           plot.title = element_text(hjust = 0.5, size = 11))
 }
 
+# ============================================================================
 # ---- 8.11.3  Generate plots ----
+# ============================================================================
 for (sym in all_prots_to_plot) {
   p <- plot_protein_by_cluster(sym, expr_log2_t, pheno_t, protein_annot_filt, cluster_pal)
   if (!is.null(p)) print(p)
@@ -5042,9 +5306,9 @@ for (sym in all_prots_to_plot) {
 
 message("---- Section 8.11 complete (", length(all_prots_to_plot), " proteins plotted) ----")
 
-# ==========================================================
+# ============================================================================
 # ---- 8.12  Adrenal zonation by proteome cluster ----
-# ==========================================================
+# ============================================================================
 # Reuses marker lists and helper functions from Section 7.4.
 # All analyses now colour/group by Cluster_CCP instead of Dx3.
 
@@ -5060,9 +5324,9 @@ stopifnot("Cluster_CCP" %in% colnames(pheno_t))
 zmat_8 <- z_score_normalized_data[, pheno_t$.sample_id, drop = FALSE]
 stopifnot(identical(colnames(zmat_8), pheno_t$.sample_id))
 
-# ==================================================================
+# ============================================================================
 # ---- 8.12.1  ZG / ZF / ZR scores by cluster ----
-# ==================================================================
+# ============================================================================
 
 message("\n---- 8.12.1 Cortical zone scores (ZG/ZF/ZR) by cluster ----")
 
@@ -5133,9 +5397,9 @@ print(
     theme(legend.position = "none")
 )
 
-# ==================================================================
+# ============================================================================
 # ---- 8.12.2  Zone marker heatmap with cluster annotation ----
-# ==================================================================
+# ============================================================================
 
 message("\n---- 8.12.2 Zone marker heatmap (cluster annotation) ----")
 
@@ -5184,9 +5448,9 @@ if (length(sel_all_8) > 0) {
   message("No zone markers found in matrix; skipping heatmap.")
 }
 
-# ==================================================================
+# ============================================================================
 # ---- 8.12.3  Zone composition (ternary) by cluster ----
-# ==================================================================
+# ============================================================================
 
 message("\n---- 8.12.3 Zone composition + ternary by cluster ----")
 
@@ -5226,7 +5490,7 @@ if (length(sel_ZG_8c) >= 1 && length(sel_ZF_8c) >= 1 && length(sel_ZR_8c) >= 1) 
     dplyr::select(Sample, Cluster_CCP, Dx3, pZG, pZF, pZR)
   
   write.csv(zone_comp_8,
-            file.path(OUTDIR, paste0("Zone_composition_by_cluster_k", CHOSEN_K, ".csv")),
+            file.path(SEC8_DIR, paste0("Zone_composition_by_cluster_k", CHOSEN_K, ".csv")),
             row.names = FALSE)
   
   # Stacked composition plot ordered by ZF, labeled by cluster
@@ -5304,9 +5568,9 @@ if (length(sel_ZG_8c) >= 1 && length(sel_ZF_8c) >= 1 && length(sel_ZR_8c) >= 1) 
 
 message("\n---- Section 8.12 complete ----")
 
-# ==========================================================
+# ============================================================================
 # ---- 8.13  Minimal IHC marker panel for cluster assignment ----
-# ==========================================================
+# ============================================================================
 #
 # Goal: identify a small set of proteins (5–20) that can reliably
 # classify tumours into their proteome cluster, suitable for an
@@ -5322,7 +5586,9 @@ message("\n---- Section 8.12 complete ----")
 
 message("\n======== Section 8.13: Minimal IHC marker panel ========\n")
 
+# ============================================================================
 # ---- 8.13.0  Settings ----
+# ============================================================================
 # MIN_PANEL_SIZE — minimum number of proteins in the final panel
 # MAX_PANEL_SIZE — forward selection stops after this many proteins
 # N_PERM         — number of label permutations for the significance test;
@@ -5331,7 +5597,9 @@ MIN_PANEL_SIZE <-  5   # minimum panel size to consider
 MAX_PANEL_SIZE <- 20   # maximum panel size
 N_PERM         <- 1000 # permutations for significance testing
 
+# ============================================================================
 # ---- 8.13.1  Build candidate protein pool ----
+# ============================================================================
 message("---- 8.13.1 Building candidate protein pool ----")
 
 # From each cluster's one-vs-rest limma results, take proteins that are
@@ -5365,7 +5633,9 @@ candidate_pool <- candidate_pool %>%
 message("Candidate pool: ", nrow(candidate_pool), " proteins across ",
         dplyr::n_distinct(candidate_pool$MarkerOf), " clusters")
 
+# ============================================================================
 # ---- Expression matrix for candidates (log2, tumor-only) ----
+# ============================================================================
 # Impute NA with row median for classification (simple, robust)
 # Prepare the candidate expression matrix for classification.
 # NAs are imputed with the row median (per protein) — a simple, robust strategy
@@ -5381,7 +5651,11 @@ true_labels <- pheno_t$Cluster_CCP
 names(true_labels) <- pheno_t$.sample_id
 true_labels <- true_labels[colnames(cand_mat)]
 
+# ============================================================================
 # ---- 8.13.2  Nearest centroid classifier + greedy forward selection ----
+# ============================================================================
+# Builds a minimal IHC-style marker panel: greedily adds proteins that most
+# improve nearest-centroid cluster assignment accuracy (LOO-CV).
 message("\n---- 8.13.2 Greedy forward selection (LOO-CV nearest centroid) ----")
 
 # Nearest centroid: for each sample, compute distance to each cluster centroid
@@ -5488,7 +5762,9 @@ message("Panel: ", paste(final_panel_syms, collapse = ", "))
 message("LOO-CV accuracy at this panel: ",
         round(accuracy_trace[optimal_size] * 100, 1), "%")
 
+# ============================================================================
 # ---- 8.13.3  Final panel evaluation ----
+# ============================================================================
 message("\n---- 8.13.3 Final panel evaluation ----")
 
 final_mat <- cand_mat[final_panel_ids, , drop = FALSE]
@@ -5537,7 +5813,11 @@ print(
     ylim(c(max(0, min(accuracy_trace * 100) - 5), 102))
 )
 
+# ============================================================================
 # ---- 8.13.4  Permutation test ----
+# ============================================================================
+# Label-permutation null for the selected panel's accuracy, to confirm the
+# panel performs above chance rather than overfitting a small cohort.
 message("\n---- 8.13.4 Permutation test (", N_PERM, " permutations) ----")
 
 set.seed(42)
@@ -5575,7 +5855,9 @@ print(
          x = "LOO-CV accuracy (%)", y = "Count")
 )
 
+# ============================================================================
 # ---- 8.13.5  Visualise the minimal panel ----
+# ============================================================================
 message("\n---- 8.13.5 Visualize minimal panel ----")
 
 # Heatmap of minimal panel proteins
@@ -5705,7 +5987,9 @@ print(
           axis.text.x = element_text(angle = 45, hjust = 1, size = 8))
 )
 
+# ============================================================================
 # ---- Save panel results to CSV ----
+# ============================================================================
 # FIX 1 (post-SAW review): `panel_marker_of` was referenced below but never
 # defined, which aborted the run before Sections 9/10 could execute. Derive it
 # by looking up each final panel protein's cluster-of-strongest-effect from
@@ -5726,13 +6010,13 @@ panel_summary <- data.frame(
 )
 
 write.csv(panel_summary,
-          file.path(OUTDIR, paste0("IHC_panel_", optimal_size, "proteins_k",
-                                   CHOSEN_K, ".csv")),
+          file.path(SEC8_DIR, paste0("IHC_panel_", optimal_size, "proteins_k",
+                                     CHOSEN_K, ".csv")),
           row.names = FALSE)
 
 write.csv(acc_trace_df,
-          file.path(OUTDIR, paste0("IHC_panel_forward_selection_trace_k",
-                                   CHOSEN_K, ".csv")),
+          file.path(SEC8_DIR, paste0("IHC_panel_forward_selection_trace_k",
+                                     CHOSEN_K, ".csv")),
           row.names = FALSE)
 
 perm_summary <- data.frame(
@@ -5744,13 +6028,13 @@ perm_summary <- data.frame(
   N_permutations   = N_PERM
 )
 write.csv(perm_summary,
-          file.path(OUTDIR, paste0("IHC_panel_permutation_test_k",
-                                   CHOSEN_K, ".csv")),
+          file.path(SEC8_DIR, paste0("IHC_panel_permutation_test_k",
+                                     CHOSEN_K, ".csv")),
           row.names = FALSE)
 
 write.csv(as.data.frame.matrix(conf_mat),
-          file.path(OUTDIR, paste0("IHC_panel_confusion_matrix_k",
-                                   CHOSEN_K, ".csv")),
+          file.path(SEC8_DIR, paste0("IHC_panel_confusion_matrix_k",
+                                     CHOSEN_K, ".csv")),
           row.names = TRUE)
 
 message("\n======== Section 8.13 complete ========")
@@ -5759,21 +6043,23 @@ message("Panel proteins: ", paste(final_panel_syms, collapse = ", "))
 message("LOO-CV accuracy: ", round(final_acc * 100, 1), "%")
 message("Permutation p = ", signif(perm_p, 4))
 
+# ============================================================================
 # ---- Save final cluster assignments ----
+# ============================================================================
 cluster_final <- pheno_t %>%
   dplyr::select(.sample_id, Dx3, Cluster_CCP) %>%
   left_join(sil_df, by = c(".sample_id" = "Sample"))
 
 write.csv(cluster_final,
-          file.path(OUTDIR, paste0("Cluster_assignments_k", CHOSEN_K, "_final.csv")),
+          file.path(SEC8_DIR, paste0("Cluster_assignments_k", CHOSEN_K, "_final.csv")),
           row.names = FALSE)
 
 
-############################################################
-##                                                        ##
-##  SECTION 9 — TRANSLATIONAL & THERAPEUTIC ANALYSES      ##
-##                                                        ##
-############################################################
+##############################################################################
+##                                                                          ##
+##  SECTION 9 — TRANSLATIONAL & THERAPEUTIC ANALYSES                        ##
+##                                                                          ##
+##############################################################################
 #
 # This section leverages the proteome data from Sections 6–8 to address
 # clinically translatable questions specific to paediatric ACT:
@@ -5809,11 +6095,14 @@ message("\n",
         "##  SECTION 9 — TRANSLATIONAL & THERAPEUTIC ANALYSES  ##\n",
         strrep("#", 60), "\n")
 
+# ============================================================================
 # ---- Section 9 output subdirectory ----
-SEC9_DIR <- file.path(OUTDIR, "Section9_translational")
-dir.create(SEC9_DIR, showWarnings = FALSE, recursive = TRUE)
+# ============================================================================
+# SEC9_DIR is defined centrally in Section 0.1b (Section09_translational).
 
+# ============================================================================
 # ---- Additional packages for Section 9 ----
+# ============================================================================
 # glmnet is needed for the LASSO Cox model in 9.10.
 # If not installed, the subsection will be skipped gracefully.
 glmnet_available <- requireNamespace("glmnet", quietly = TRUE)
@@ -5825,9 +6114,9 @@ if (glmnet_available) {
 }
 
 
-# ==========================================================
+# ============================================================================
 # ---- 9.1  Drug repurposing via perturbation signatures ----
-# ==========================================================
+# ============================================================================
 #
 # Rationale:  The Connectivity Map (CMap / LINCS L1000) identifies
 # drugs whose expression signature is anti-correlated with a disease
@@ -6035,9 +6324,9 @@ if (length(cluster_drug_summary) > 0) {
   }
 }
 
-# ==========================================================
+# ============================================================================
 # ---- 9.2  Druggable proteome & actionable target analysis ----
-# ==========================================================
+# ============================================================================
 #
 # Comprehensive druggable-target annotation integrating information
 # from five major drug–target databases:
@@ -6080,7 +6369,11 @@ if (length(cluster_drug_summary) > 0) {
 message("\n---- 9.2 Druggable proteome & actionable target analysis ----")
 message("  (comprehensive, all pharmacological target classes)")
 
+# ============================================================================
 # ---- 9.2.1  Build multi-database drug–target annotation ----
+# ============================================================================
+# Assembles a curated drug-target table (DrugBank/TTD/ChEMBL/OT) used to flag
+# which differentially expressed proteins are pharmacologically actionable.
 message("\n---- 9.2.1  Building multi-database drug-target annotation ----")
 
 drug_target_db <- dplyr::bind_rows(
@@ -6633,7 +6926,9 @@ drug_target_db <- dplyr::bind_rows(
   )
 )
 
+# ============================================================================
 # ---- De-duplicate & prioritise ----
+# ============================================================================
 # If a protein appears in multiple families (e.g., SMO in both GPCR & Signalling_Hub),
 # keep the entry with the highest clinical development stage.
 dev_stage_rank <- c("Approved" = 1, "Phase III" = 2, "Phase II" = 3,
@@ -6663,7 +6958,9 @@ write.csv(drug_target_db,
           file.path(SEC9_DIR, "9.2_drug_target_database_full.csv"),
           row.names = FALSE)
 
+# ============================================================================
 # ---- 9.2.2  Map drug targets onto DE results (tumor vs normal) ----
+# ============================================================================
 message("\n---- 9.2.2  Mapping onto DE results ----")
 
 de_druggable <- results %>%
@@ -6750,7 +7047,9 @@ if (nrow(family_summary) > 0) {
   )
 }
 
+# ============================================================================
 # ---- 9.2.3  Volcano plot highlighting druggable targets by modality ----
+# ============================================================================
 message("\n---- 9.2.3  Volcano plot (druggable targets by modality) ----")
 
 results_plot <- results %>%
@@ -6808,7 +7107,11 @@ print(
           legend.text = element_text(size = 7))
 )
 
+# ============================================================================
 # ---- 9.2.4  ADC & antibody target analysis ----
+# ============================================================================
+# Focuses on cell-surface / secreted targets amenable to antibody or ADC
+# approaches (the modality most relevant to DLK1 in Section 11).
 message("\n---- 9.2.4  ADC & antibody target analysis ----")
 
 adc_candidates <- de_druggable %>%
@@ -6852,7 +7155,9 @@ if (nrow(adc_candidates) > 0) {
   )
 }
 
+# ============================================================================
 # ---- 9.2.5  Per-family target overview: bubble plot ----
+# ============================================================================
 message("\n---- 9.2.5  Per-family target overview ----")
 
 if (nrow(de_druggable_sig) >= 5) {
@@ -6878,7 +7183,9 @@ if (nrow(de_druggable_sig) >= 5) {
   )
 }
 
+# ============================================================================
 # ---- 9.2.6  Cluster-specific druggable targets (all families) ----
+# ============================================================================
 message("\n---- 9.2.6  Cluster-specific druggable targets ----")
 
 cluster_druggable <- list()
@@ -6921,7 +7228,9 @@ for (cl in cluster_levels) {
           n_surf, " surface) — families: ", fams)
 }
 
+# ============================================================================
 # ---- 9.2.7  Cluster actionability heatmap (family × cluster) ----
+# ============================================================================
 message("\n---- 9.2.7  Cluster actionability heatmaps ----")
 
 if (nrow(all_cluster_druggable) > 0) {
@@ -7008,7 +7317,9 @@ if (nrow(all_cluster_druggable) > 0) {
   }
 }
 
+# ============================================================================
 # ---- 9.2.8  Per-cluster dot plot of top actionable targets ----
+# ============================================================================
 message("\n---- 9.2.8  Per-cluster top actionable targets ----")
 
 if (nrow(all_cluster_druggable) > 0) {
@@ -7044,7 +7355,9 @@ if (nrow(all_cluster_druggable) > 0) {
   }
 }
 
+# ============================================================================
 # ---- 9.2.9  Cluster-specific surface target summary ----
+# ============================================================================
 message("\n---- 9.2.9  Cluster surface target summary ----")
 
 if (nrow(all_cluster_druggable) > 0) {
@@ -7086,7 +7399,9 @@ if (nrow(all_cluster_druggable) > 0) {
   }
 }
 
+# ============================================================================
 # ---- 9.2.10  Comprehensive actionability summary table ----
+# ============================================================================
 message("\n---- 9.2.10  Comprehensive actionability summary ----")
 
 cluster_action_summary <- tibble::tibble(Cluster = cluster_levels)
@@ -7143,9 +7458,9 @@ message("  9.2_cluster_surface_targets_ADC_mAb.csv      — cluster ADC/mAb targ
 message("  9.2_cluster_actionability_summary.csv        — full actionability overview")
 
 
-# ==========================================================
+# ============================================================================
 # ---- 9.3  Kinase activity inference ----
-# ==========================================================
+# ============================================================================
 #
 # Without phosphoproteomics, we infer kinase pathway activity from
 # expression levels of kinase substrates and pathway members using
@@ -7348,9 +7663,9 @@ if (nrow(kinase_scores) >= 3) {
 }
 
 
-# ==========================================================
+# ============================================================================
 # ---- 9.4  Fetal vs mature adrenal cortex signature ----
-# ==========================================================
+# ============================================================================
 #
 # Paediatric ACTs frequently resemble the fetal adrenal cortex
 # (high IGF2, DHEA-S production, fetal zone markers).  We score
@@ -7366,7 +7681,9 @@ if (nrow(kinase_scores) >= 3) {
 
 message("\n---- 9.4 Fetal vs mature adrenal cortex signature ----")
 
+# ============================================================================
 # ---- Fetal adrenal panel (7 proteins) ----
+# ============================================================================
 # The fetal zone expresses CYP17A1 but lacks HSD3B2, channelling
 # steroids towards DHEA instead of cortisol.
 # Non-coding RNAs (H19, MEG3) and proteins with uncertain MS
@@ -7381,7 +7698,9 @@ FETAL_markers <- c(
   "SULT2A1"       # DHEA sulfotransferase, fetal zone & ZR
 )
 
+# ============================================================================
 # ---- Mature adrenal cortex panel (8 proteins) ----
+# ============================================================================
 # Mature cortex has three functional zones with distinct steroidogenic enzymes.
 MATURE_markers <- c(
   "STAR",         # StAR, cholesterol import (Mesiano & Jaffe 1997)
@@ -7409,7 +7728,9 @@ message("Fetal markers detected:  ", length(sel_fetal),  " / ", length(FETAL_mar
 message("Mature markers detected: ", length(sel_mature), " / ", length(MATURE_markers),
         " -> ", paste(names(sel_mature), collapse = ", "))
 
+# ============================================================================
 # ---- Build master data frame ----
+# ============================================================================
 fa_df <- data.frame(Sample = colnames(z_score_normalized_data), stringsAsFactors = FALSE)
 fa_df$Group       <- pheno_a$Group[match(fa_df$Sample, pheno_a$.sample_id)]
 fa_df$Cluster_CCP <- pheno_t$Cluster_CCP[match(fa_df$Sample, pheno_t$.sample_id)]
@@ -7421,12 +7742,12 @@ if (has_fetal && has_mature) fa_df$FM_ratio <- fa_df$Fetal_score - fa_df$Mature_
 fa_tumor <- fa_df %>% dplyr::filter(Group == "tumor")
 fa_cl    <- fa_tumor %>% dplyr::filter(!is.na(Cluster_CCP))
 
-write.csv(fa_df, file.path("9.4_fetal_vs_mature_scores.csv"), row.names = FALSE)
+write.csv(fa_df, file.path(SEC9_DIR, "9.4_fetal_vs_mature_scores.csv"), row.names = FALSE)
 
 
-# ==========================================================
-# FETAL SCORE
-# ==========================================================
+# ============================================================================
+# ---- 9.4.1  Fetal score ----
+# ============================================================================
 if (has_fetal) {
   
   # ---- Plot 1: Fetal score — Tumor vs Normal ----
@@ -7470,9 +7791,9 @@ if (has_fetal) {
 }
 
 
-# ==========================================================
-# MATURE SCORE
-# ==========================================================
+# ============================================================================
+# ---- 9.4.2  Mature score ----
+# ============================================================================
 if (has_mature) {
   
   # ---- Plot 3: Mature score — Tumor vs Normal ----
@@ -7517,9 +7838,9 @@ if (has_mature) {
 }
 
 
-# ==========================================================
-# FETAL-TO-MATURE RATIO + SCATTER (requires both scores)
-# ==========================================================
+# ============================================================================
+# ---- 9.4.3  Fetal-to-mature ratio + scatter (requires both scores) ----
+# ============================================================================
 if (has_fetal && has_mature) {
   
   # ---- Plot 5: FM ratio — Tumor vs Normal ----
@@ -7582,9 +7903,9 @@ if (has_fetal && has_mature) {
 }
 
 
-# ==========================================================
+# ============================================================================
 # ---- 9.5  IGF2 / IGF1R signalling pathway deep-dive ----
-# ==========================================================
+# ============================================================================
 #
 # IGF2 overexpression due to 11p15 LOH is the hallmark molecular
 # event in paediatric ACT.  This subsection profiles the entire
@@ -7739,9 +8060,9 @@ if (length(igf_sel) >= 5) {
 }
 
 
-# ==========================================================
+# ============================================================================
 # ---- 9.6  Wnt / β-catenin pathway activity ----
-# ==========================================================
+# ============================================================================
 #
 # Activating CTNNB1 mutations define a subset of pediatric ACTs
 # (often mutually exclusive with TP53 mutations).  The Wnt pathway
@@ -7870,9 +8191,9 @@ if (!all(is.na(wnt_score))) {
 }
 
 
-# ==========================================================
+# ============================================================================
 # ---- 9.7  TP53 pathway status ----
-# ==========================================================
+# ============================================================================
 #
 # TP53 germline mutations (R337H in Brazil, Li-Fraumeni worldwide)
 # are the most frequent genetic driver in paediatric ACT.  Even
@@ -8046,9 +8367,9 @@ if (length(tp53_sel) >= 5) {
 }
 
 
-# ==========================================================
+# ============================================================================
 # ---- 9.8  Immune microenvironment estimation ----
-# ==========================================================
+# ============================================================================
 #
 # Estimate immune cell infiltration from proteomic data using
 # established cell-type marker genes.  This addresses whether
@@ -8204,9 +8525,9 @@ if (!is.null(dim(immune_scores)) && ncol(immune_scores) >= 2) {
 }
 
 
-# ==========================================================
+# ============================================================================
 # ---- 9.9  Metabolic vulnerability analysis ----
-# ==========================================================
+# ============================================================================
 #
 # ACTs are steroidogenically active tumours with unique metabolic
 # requirements.  Systematic profiling of metabolic pathways can
@@ -8399,9 +8720,9 @@ if (nrow(metab_scores) >= 3) {
 }
 
 
-# ==========================================================
+# ============================================================================
 # ---- 9.10  Prognostic protein risk score (LASSO Cox) ----
-# ==========================================================
+# ============================================================================
 #
 # Build a continuous risk score from proteomic data using LASSO-
 # penalised Cox regression.  This identifies a sparse set of proteins
@@ -8609,9 +8930,9 @@ if (!glmnet_available) {
 }
 
 
-# ==========================================================
+# ============================================================================
 # ---- 9.11  Section 9 summary ----
-# ==========================================================
+# ============================================================================
 #
 # Collect all results into a summary table.
 
@@ -8633,11 +8954,11 @@ message("  9.10 LASSO Cox prognostic risk score + KM curves")
 
 
 
-############################################################
-##                                                        ##
-##  SECTION 10 — STEROID METABOLIZING ENZYME PROFILING    ##
-##                                                        ##
-############################################################
+##############################################################################
+##                                                                          ##
+##  SECTION 10 — STEROID METABOLIZING ENZYME PROFILING                      ##
+##                                                                          ##
+##############################################################################
 #
 # Comprehensive proteomic analysis of steroidogenic enzyme
 # abundance, co-regulation, and clinical relevance in pACT.
@@ -8699,10 +9020,11 @@ message("\n",strrep("#",60),"\n",
         "##  SECTION 10 -- STEROID METABOLIZING ENZYME PROFILING  ##\n",
         strrep("#",60),"\n")
 
-SEC10_DIR <- file.path(OUTDIR, "Section10_steroid_enzymes")
-dir.create(SEC10_DIR, showWarnings = FALSE, recursive = TRUE)
+# SEC10_DIR is defined centrally in Section 0.1b (Section10_steroid_enzymes).
 
+# ============================================================================
 # ---- Required packages ----
+# ============================================================================
 if (!requireNamespace("gridExtra", quietly = TRUE)) install.packages("gridExtra")
 if (!requireNamespace("dunn.test", quietly = TRUE)) install.packages("dunn.test")
 suppressPackageStartupMessages({
@@ -8717,9 +9039,9 @@ suppressPackageStartupMessages({
 ##                                                       ##
 ###########################################################
 
-# ==========================================================
+# ============================================================================
 # ---- 10.0  Gene panel + helpers ----
-# ==========================================================
+# ============================================================================
 #
 # COMPREHENSIVE STEROIDOGENESIS PANEL (72 genes, 14 categories)
 # Covers cholesterol supply → import → CYP hydroxylation →
@@ -8759,7 +9081,9 @@ STEROID_GENES <- c(
 )
 message("Steroid enzyme panel: ", length(STEROID_GENES), " genes defined")
 
+# ============================================================================
 # ---- Category definitions ----
+# ============================================================================
 CATEGORY_LEVELS <- c(
   "Cholesterol supply","Cholesterol import","CYP hydroxylases","HSDs",
   "AKR/carbonyl reductases","5a/b-reductases","Conjugation & phase II",
@@ -8797,7 +9121,9 @@ cat_cols <- c(
   "Steroidogenic regulation"="#66A61E","Steroid transport"="#E6AB02",
   "Oxysterol/bile acid"="#A6761D","Other"="#CCCCCC")
 
+# ============================================================================
 # ---- Helper functions (base R, grepl-fallback for protein groups) ----
+# ============================================================================
 find_best_proteinid <- function(symbol, mat, annot) {
   sv <- as.character(annot$SYMBOL); pv <- as.character(annot$ProteinID); im <- pv %in% rownames(mat)
   idx <- which(sv == symbol & im)
@@ -8807,6 +9133,12 @@ find_best_proteinid <- function(symbol, mat, annot) {
   v<-apply(mat[pids,,drop=FALSE],1,var,na.rm=TRUE); pids[which.max(v)]
 }
 
+# NOTE: pick_best_row_per_symbol() is intentionally REDEFINED here for Sections
+# 10-11. It differs from the Section-7 version (which uses dplyr::slice_max):
+# this base-R variant adds a grepl() fallback that matches a gene SYMBOL inside
+# semicolon/comma-delimited protein-group strings (DIA-NN style), so it resolves
+# enzymes that only appear as members of a protein group. From here on, this is
+# the active definition; keep them in sync if you change the matching logic.
 pick_best_row_per_symbol <- function(symbols, mat, annot_tbl) {
   sv<-as.character(annot_tbl$SYMBOL); pv<-as.character(annot_tbl$ProteinID); im<-pv %in% rownames(mat)
   op<-character(0); os<-character(0)
@@ -8826,7 +9158,9 @@ find_de_result <- function(sym, results_df) {
   dr<-results_df[idx,,drop=FALSE]; dr[order(dr$adj.P.Val),][1,,drop=FALSE]
 }
 
+# ============================================================================
 # ---- Functional pathway modules (biologically coherent) ----
+# ============================================================================
 STEROID_MODULES <- list(
   Cholesterol_supply       = c("HMGCR","HMGCS1","SQLE","LDLR","SCARB1","NPC1"),
   Cholesterol_import       = c("STAR","TSPO","VDAC1"),
@@ -8851,7 +9185,9 @@ module_cols <- c(
   Estrogen_pathway="#E7298A",Steroidogenic_regulation="#66A61E",
   Steroid_export="#E6AB02",Fetal_steroidogenesis="#B3B3B3")
 
+# ============================================================================
 # ---- Protein ratios (enzyme activity surrogates) ----
+# ============================================================================
 # Classical ratios + Wudy et al. JCEM 2025 metabolomics-inspired additions
 RATIO_DEFS <- list(
   # --- Classical proteomics ratios ---
@@ -8899,7 +9235,9 @@ fisher_z_test <- function(r1,r2,n1,n2) {
   2*pnorm(-abs((atanh(r1)-atanh(r2))/sqrt(1/(n1-3)+1/(n2-3))))
 }
 
+# ============================================================================
 # ---- Zona-of-origin signature genes (Wudy 2025 hypothesis) ----
+# ============================================================================
 # The metabolomics data suggest zona reticularis as common origin for
 # both pACAs and pACCs (Delta5-steroid dominance = low 3bHSD + high lyase)
 ZONA_SIGNATURES <- list(
@@ -8910,7 +9248,9 @@ ZONA_SIGNATURES <- list(
   Mature_cortex    = c("HSD3B2","CYP11B1","CYP11B2","CYP21A2","MC2R","STAR","CYP11A1")
 )
 
+# ============================================================================
 # ---- Curated known biochemical interactions (54 edges) ----
+# ============================================================================
 known_interactions <- tibble::tribble(~from, ~to, ~relation,
                                       "LDLR","NPC1","LDL cholesterol -> endosomal trafficking",
                                       "SCARB1","STAR","HDL cholesterol -> mito import",
@@ -8972,9 +9312,11 @@ message("Panel: ",length(STEROID_GENES)," genes, ",length(STEROID_MODULES)," mod
         length(RATIO_DEFS)," ratios, ",nrow(known_interactions)," interactions, ",
         length(ZONA_SIGNATURES)," zona signatures defined")
 
-# ==========================================================
+# ============================================================================
 # ---- 10.1  Detection table ----
-# ==========================================================
+# ============================================================================
+# Reports how many of the curated steroidogenic enzymes are actually measured
+# in the proteome (raw vs imputation-recovered), gating all downstream 10.x.
 message("\n---- 10.1 Detection table ----")
 
 detection_list <- lapply(STEROID_GENES, function(sym) {
@@ -9043,9 +9385,11 @@ print(ggplot(cat_tier,aes(x=Category,fill=Tier))+geom_bar(alpha=0.85,position="s
              x="",y="Number of genes",fill="")+theme(legend.position="top"))
 
 
-# ==========================================================
+# ============================================================================
 # ---- 10.2  TUMOR vs NORMAL: differential abundance ----
-# ==========================================================
+# ============================================================================
+# Per-enzyme tumor-vs-normal differential abundance (limma), the steroidogenic
+# counterpart to the genome-wide DE in Section 6.
 message("\n---- 10.2 Tumor vs Normal differential abundance ----")
 
 detected_strict<-detection_df %>% dplyr::filter(In_Strict) %>% dplyr::pull(Gene)
@@ -9142,9 +9486,9 @@ print(ggplot(cr,aes(x=mfc,y=reorder(Category,mfc),fill=Category))+geom_col(alpha
 write.csv(sde %>% dplyr::arrange(logFC_TvN),file.path(SEC10_DIR,"10.2_DE_ranked.csv"),row.names=FALSE)
 
 
-# ==========================================================
+# ============================================================================
 # Build z-score matrix for all downstream analyses
-# ==========================================================
+# ============================================================================
 steroid_sel<-pick_best_row_per_symbol(detected_all_extended,z_score_normalized_data,protein_annot_filt)
 strict_mat<-if(length(steroid_sel)>0){m<-z_score_normalized_data[steroid_sel,,drop=FALSE];rownames(m)<-names(steroid_sel);m} else NULL
 liberal_sel<-list()
@@ -9161,9 +9505,9 @@ raw_z<-if(length(raw_sel)>0){m<-zscore_rows_na_safe(expr_log2_imp[unlist(raw_sel
 hm_steroid<-rbind(strict_mat,lib_z,raw_z)
 message("Z-score matrix: ",nrow(hm_steroid)," genes x ",ncol(hm_steroid)," samples")
 
-# ==========================================================
+# ============================================================================
 # ---- 10.2b  SHARED SETUP ----
-# ==========================================================
+# ============================================================================
 STEROID_READY <- !is.null(hm_steroid) && nrow(hm_steroid) >= 3
 if(!STEROID_READY){message("Fewer than 3 enzymes -- skipping 10.3-10.22.")
 } else {
@@ -9189,9 +9533,9 @@ if(!STEROID_READY){message("Fewer than 3 enzymes -- skipping 10.3-10.22.")
   ep10<-c(cluster_pal,Normal="grey70")
 }
 
-# ==========================================================
+# ============================================================================
 # ---- 10.3  Steroid-only PCA ----
-# ==========================================================
+# ============================================================================
 message("\n---- 10.3 PCA (unsupervised) ----")
 if(!STEROID_READY){ message("  Skip 10.3.") } else {
   pca_s<-prcomp(t(hm_steroid),scale.=FALSE)
@@ -9215,9 +9559,9 @@ if(!STEROID_READY){ message("  Skip 10.3.") } else {
   write.csv(ld,file.path(SEC10_DIR,"10.3_PCA_loadings.csv"),row.names=FALSE)
 } # end 10.3
 
-# ==========================================================
+# ============================================================================
 # ---- 10.4  Steroid-only consensus clustering ----
-# ==========================================================
+# ============================================================================
 message("\n---- 10.4 Steroid-only consensus clustering ----")
 if(!STEROID_READY){ message("  Skip 10.4.") } else {
   zts<-hm_steroid[,tumor_cols_10,drop=FALSE]
@@ -9241,9 +9585,11 @@ if(!STEROID_READY){ message("  Skip 10.4.") } else {
 } # end 10.4
 
 
-# ==========================================================
+# ============================================================================
 # ---- 10.5  Cluster-centric enzyme profiles ----
-# ==========================================================
+# ============================================================================
+# Compares enzyme abundance across proteome clusters (Kruskal-Wallis) to find
+# cluster-defining steroidogenic programs.
 message("\n---- 10.5 Cluster-centric profiles ----")
 if(!STEROID_READY){ message("  Skip 10.5.") } else {
   
@@ -9348,9 +9694,9 @@ if(!STEROID_READY){ message("  Skip 10.5.") } else {
 } # end 10.5
 
 
-# ==========================================================
+# ============================================================================
 # ---- 10.6  Pairwise post-hoc (Dunn) ----
-# ==========================================================
+# ============================================================================
 message("\n---- 10.6 Dunn tests ----")
 if(!STEROID_READY){ message("  Skip 10.6.") } else {
   ste<-steroid_long %>% dplyr::filter(Group=="tumor") %>%
@@ -9389,9 +9735,11 @@ if(!STEROID_READY){ message("  Skip 10.6.") } else {
 ##                                                       ##
 ###########################################################
 
-# ==========================================================
+# ============================================================================
 # ---- 10.7  Functional pathway modules ----
-# ==========================================================
+# ============================================================================
+# Aggregates enzymes into biologically coherent modules (cholesterol supply,
+# conjugation, etc.) and scores each per sample for module-level comparisons.
 message("\n---- 10.7 Pathway modules ----")
 if(!STEROID_READY){ message("  Skip 10.7.") } else {
   msl<-list()
@@ -9448,7 +9796,9 @@ if(!STEROID_READY){ message("  Skip 10.7.") } else {
 
 message("\n---- 10.7b  Module fold-change & p-values ----")
 
+# ============================================================================
 # ---- 10.7b.1  Compute module scores on log2 scale ----
+# ============================================================================
 
 # We need log2 values (not z-scores) for interpretable fold changes.
 # Use expr_log2 for strict-filter genes, expr_log2_imp for liberal-filter genes.
@@ -9513,7 +9863,9 @@ for (mod in names(module_log2_scores)) {
   message("  ", mod, ": ", n_genes, " genes detected")
 }
 
+# ============================================================================
 # ---- 10.7b.2  Tumor vs Normal: fold-change & p-values ----
+# ============================================================================
 
 module_TvN <- list()
 
@@ -9601,7 +9953,9 @@ print(as.data.frame(module_TvN_df %>%
                       dplyr::select(Module, N_genes_detected, log2FC, FC_linear, Direction,
                                     P_Wilcoxon, P_Wilcoxon_adj, Significant_BH, Cohens_d)))
 
+# ============================================================================
 # ---- Volcano-style lollipop for modules ----
+# ============================================================================
 module_TvN_df <- module_TvN_df %>%
   dplyr::mutate(
     nlp       = -log10(pmax(P_Wilcoxon, 1e-20)),
@@ -9636,7 +9990,9 @@ print(
 )
 
 
+# ============================================================================
 # ---- 10.7b.3  Per-cluster module scores: KW + pairwise post-hoc ----
+# ============================================================================
 
 message("\n=== Module scores per cluster (tumor-only) ===")
 
@@ -9721,7 +10077,9 @@ if (length(sig_modules_cluster) > 0) {
 }
 
 
+# ============================================================================
 # ---- 10.7b.4  Per-diagnosis module comparison (ACC / ACA / ACX) ----
+# ============================================================================
 
 message("\n=== Module scores per diagnosis ===")
 
@@ -9832,7 +10190,9 @@ if ("Dx3" %in% colnames(pheno_t)) {
 }
 
 
+# ============================================================================
 # ---- 10.7b.5  Summary table: all comparisons combined ----
+# ============================================================================
 
 message("\n=== Combined module summary ===")
 
@@ -9885,9 +10245,9 @@ message("  10.7b_module_cluster_Dunn.csv          — Pairwise Dunn post-hoc (cl
 message("  10.7b_module_diagnosis_FC_pvalues.csv  — ACC/ACA/ACX FC + pairwise p")
 message("  10.7b_module_COMBINED_summary.csv      — All comparisons in one table")
 
-# ==========================================================
+# ============================================================================
 # ---- 10.8  Protein ratios (enzyme activity surrogates) ----
-# ==========================================================
+# ============================================================================
 # Includes classical proteomics ratios + Wudy JCEM 2025 metabolomics-derived ratios
 message("\n---- 10.8 Protein ratios (incl. Wudy 2025) ----")
 if(!STEROID_READY){ message("  Skip 10.8.") } else {
@@ -9915,9 +10275,9 @@ if(!STEROID_READY){ message("  Skip 10.8.") } else {
   write.csv(ratio_long,file.path(SEC10_DIR,"10.8_ratios.csv"),row.names=FALSE)
 } # end 10.8
 
-# ==========================================================
+# ============================================================================
 # ---- 10.9  Adrenal identity signatures: zonation + developmental axis ----
-# ==========================================================
+# ============================================================================
 # Split the previous "zona-of-origin" concept into:
 #   (A) Adult zonation axis: ZG / ZF / ZR
 #   (B) Developmental axis: Fetal / Mature
@@ -10264,9 +10624,9 @@ if(!STEROID_READY){
 }
 # end 10.9
 
-# ==========================================================
+# ============================================================================
 # ---- 10.10  3betaHSD isoform paradox & Delta5 block ----
-# ==========================================================
+# ============================================================================
 # Wudy 2025: Massive Delta5-steroid elevation -> 3bHSD block.
 # But two isoforms exist: HSD3B1 (peripheral) vs HSD3B2 (adrenal).
 # Which one drives the block?
@@ -10316,9 +10676,9 @@ if(!STEROID_READY){ message("  Skip 10.10.") } else {
   }
 } # end 10.10
 
-# ==========================================================
+# ============================================================================
 # ---- 10.11  CYP11B1 block & THS pathway ----
-# ==========================================================
+# ============================================================================
 # Wudy 2025: THS (tetrahydro-11-deoxycortisol) = THE ACC-defining metabolite.
 # THS elevation = 11-hydroxylase (CYP11B1) block.
 # Key question: Is the block PRIMARY (CYP11B1 protein absent) or
@@ -10388,7 +10748,9 @@ if(!STEROID_READY){ message("  Skip 10.11.") } else {
 ##                                                       ##
 ###########################################################
 
+# ============================================================================
 # ---- Optional packages for this block ----
+# ============================================================================
 for (pkg in c("readr", "stringr", "purrr", "broom", "ggrepel")) {
   if (!requireNamespace(pkg, quietly = TRUE)) install.packages(pkg)
 }
@@ -10530,7 +10892,9 @@ PRIMARY_HYPOTHESES <- tibble::tribble(
 )
 
 # ----------------------------------------------------------
+# ============================================================================
 # ---- 10.12 Proteome-derived rewiring scores ----
+# ============================================================================
 # ----------------------------------------------------------
 message("
 ---- 10.12 Proteome-derived rewiring scores ----")
@@ -11569,7 +11933,9 @@ if (!STEROID_READY) {
 
 
 # ----------------------------------------------------------
+# ============================================================================
 # ---- 10.13 Load urine metabolomics + define urine states ----
+# ============================================================================
 # ----------------------------------------------------------
 message("
 ---- 10.13 Matched urine metabolomics states ----")
@@ -11678,7 +12044,9 @@ if (!STEROID_READY) {
 }
 
 # ----------------------------------------------------------
+# ============================================================================
 # ---- 10.14 Primary hypothesis tests: rewiring score -> urine state ----
+# ============================================================================
 # ----------------------------------------------------------
 message("
 ---- 10.14 Primary matched hypothesis tests ----")
@@ -11823,7 +12191,9 @@ if (!STEROID_READY) {
 }
 
 # ----------------------------------------------------------
+# ============================================================================
 # ---- 10.15 Secondary predictive models ----
+# ============================================================================
 # ----------------------------------------------------------
 message("
 ---- 10.15 Secondary predictive models ----")
@@ -11904,7 +12274,9 @@ if (!STEROID_READY) {
 }
 
 # ----------------------------------------------------------
+# ============================================================================
 # ---- 10.16 Exploratory protein-metabolite wiring map ----
+# ============================================================================
 # ----------------------------------------------------------
 message("
 ---- 10.16 Exploratory protein-metabolite wiring map ----")
@@ -12047,9 +12419,9 @@ if (!STEROID_READY) {
 # End of matched multi-omics block
 
 
-# ==========================================================
+# ============================================================================
 # ---- 10.17  Broader enrichment (steroid-active vs -poor) ----
-# ==========================================================
+# ============================================================================
 message("\n---- 10.17 Broader enrichment ----")
 if(!STEROID_READY){ message("  Skip 10.17.") } else {
   sc<-colMeans(hm_steroid[,pheno_t$.sample_id,drop=FALSE],na.rm=TRUE); msc<-median(sc)
@@ -12072,9 +12444,9 @@ if(!STEROID_READY){ message("  Skip 10.17.") } else {
   print(mosaicplot(ct_sa,color=TRUE,main="Steroid activity vs proteome clusters"))
 } # end 10.17
 
-# ==========================================================
+# ============================================================================
 # ---- 10.18  Clinical & survival correlations ----
-# ==========================================================
+# ============================================================================
 message("\n---- 10.18 Clinical ----")
 if(!STEROID_READY){ message("  Skip 10.18.") } else {
   KP<-c("STAR","CYP17A1","CYP11B1","SULT2A1","AKR1C3","CYB5A","FDX1","POR","HSD3B1","HSD3B2")
@@ -12107,9 +12479,9 @@ if(!STEROID_READY){ message("  Skip 10.18.") } else {
     message("Survival p<0.05: ",sum(srdf$LogRank_p<0.05,na.rm=TRUE))}
 } # end 10.18
 
-# ==========================================================
+# ============================================================================
 # ---- 10.19  Differentiation state ----
-# ==========================================================
+# ============================================================================
 # NOTE: This uses the SAME zona signatures as 10.9 but focuses
 # on per-cluster characterisation rather than the ACC/ACA hypothesis.
 message("\n---- 10.19 Differentiation state scoring ----")
@@ -12133,9 +12505,9 @@ if(!STEROID_READY){ message("  Skip 10.19.") } else if(
 } else message("  Run 10.9 first (identity_scores / iddf not available).")
 # end 10.19
 
-# ==========================================================
+# ============================================================================
 # ---- 10.20  Outlier analysis ----
-# ==========================================================
+# ============================================================================
 message("\n---- 10.20 Outliers ----")
 if(!STEROID_READY){ message("  Skip 10.20.") } else {
   of<-intersect(c("SULT2A1","STAR","CYP17A1","CYP11B1","CYP11B2","HSD3B2","HSD3B1","FDX1","CYB5A","POR"),rownames(hm_steroid))
@@ -12162,9 +12534,9 @@ if(!STEROID_READY){ message("  Skip 10.20.") } else {
 ##                                                       ##
 ###########################################################
 
-# ==========================================================
+# ============================================================================
 # ---- 10.21  Integrated rewiring summary ----
-# ==========================================================
+# ============================================================================
 message("
 ---- 10.21 Integrated rewiring summary ----")
 if(!STEROID_READY){ message("  Skip 10.21.") } else {
@@ -12291,12 +12663,12 @@ Working interpretation:")
   message("  5. In the manuscript, describe this as convergent evidence for rewiring rather than absolute proof.")
 } # end 10.21
 
-############################################################
-##                                                        ##
-##  SECTION 10.23 — ENDOCRINE PHENOTYPE PREDICTION FROM   ##
-##                  STEROIDOGENIC ENZYME REWIRING          ##
-##                                                        ##
-############################################################
+##############################################################################
+##                                                                          ##
+##  SECTION 10.23 — ENDOCRINE PHENOTYPE PREDICTION FROM                     ##
+##  STEROIDOGENIC ENZYME REWIRING                                           ##
+##                                                                          ##
+##############################################################################
 #
 # RATIONALE
 # ---------
@@ -12370,7 +12742,9 @@ message("\n", strrep("#", 60))
 message("##  10.23 — ENDOCRINE PHENOTYPE PREDICTION FROM REWIRING  ##")
 message(strrep("#", 60), "\n")
 
+# ============================================================================
 # ---- Additional packages ----
+# ============================================================================
 for (pkg in c("nnet", "randomForest", "caret", "pROC")) {
   if (!requireNamespace(pkg, quietly = TRUE)) {
     message("Installing ", pkg, " ...")
@@ -12384,8 +12758,8 @@ suppressPackageStartupMessages({
   library(pROC)          # ROC curves
 })
 
-SEC10_23_DIR <- file.path(SEC10_DIR, "Section10_23_endocrine_phenotype")
-dir.create(SEC10_23_DIR, showWarnings = FALSE, recursive = TRUE)
+# SEC10_23_DIR is defined centrally in Section 0.1b
+# (Section10_steroid_enzymes/Section10_23_endocrine_phenotype).
 
 
 # ============================================================================
@@ -12466,6 +12840,8 @@ message("ENDO_PAL levels: ", paste(names(ENDO_PAL), collapse = ", "))
 # ============================================================================
 # ---- 10.23.1  Define enzyme axes (biochemically grounded) ----
 # ============================================================================
+# Defines the biochemical axes (androgen vs cortisol routing, etc.) whose
+# per-sample scores are the predictors for endocrine-phenotype modelling.
 
 message("\n---- 10.23.1  Enzyme axis definitions ----")
 
@@ -12708,7 +13084,9 @@ message("\nFeature matrix: ", nrow(endo_feat), " samples × ",
 
 message("\n---- 10.23.3  Axis scores vs endocrine phenotype ----")
 
+# ============================================================================
 # ---- 10.23.3a  Axis score violin plots ----
+# ============================================================================
 
 axis_cols <- names(ENDO_AXES)
 ratio_cols <- names(ENDO_RATIOS)
@@ -12772,7 +13150,9 @@ print(
           axis.text.x = element_text(angle = 35, hjust = 1, size = 7))
 )
 
+# ============================================================================
 # ---- 10.23.3b  Pairwise Wilcoxon for significant axes ----
+# ============================================================================
 
 sig_scores <- score_kw %>% dplyr::filter(kw_p < 0.1) %>% dplyr::pull(Score)
 
@@ -12814,7 +13194,9 @@ if (length(sig_scores) > 0) {
   }
 }
 
+# ============================================================================
 # ---- 10.23.3c  Key scatter: Androgen vs Cortisol axis ----
+# ============================================================================
 
 if (all(c("Androgen_classic", "Cortisol_completion") %in% colnames(endo_feat))) {
   
@@ -12841,7 +13223,9 @@ if (all(c("Androgen_classic", "Cortisol_completion") %in% colnames(endo_feat))) 
   )
 }
 
+# ============================================================================
 # ---- 10.23.3d  Key scatter: CYB5A/POR vs CYP11B1 ----
+# ============================================================================
 # This captures the CYP17A1 routing decision: lyase (→ androgen) vs hydroxylase (→ cortisol)
 
 if (all(c("Lyase_vs_Hydroxylase", "z_CYP11B1") %in% colnames(endo_feat)) ||
@@ -12870,7 +13254,9 @@ if (all(c("Lyase_vs_Hydroxylase", "z_CYP11B1") %in% colnames(endo_feat)) ||
   )
 }
 
+# ============================================================================
 # ---- 10.23.3e  Heatmap: enzyme profiles by endocrine phenotype ----
+# ============================================================================
 
 hm_endo <- hm_steroid[, endo_ids, drop = FALSE]
 
@@ -12999,6 +13385,8 @@ if (length(top_enz) > 0) {
 # ============================================================================
 # ---- 10.23.5  Predictive modelling ----
 # ============================================================================
+# Multinomial logistic + random forest models predicting endocrine phenotype
+# from enzyme/axis features, evaluated by leave-one-out CV.
 
 message("\n---- 10.23.5  Predictive modelling ----")
 
@@ -13033,7 +13421,9 @@ message("Modelling data: ", n_samples, " samples × ", n_features,
 message("Class distribution:")
 print(table(model_df$EndoPhenotype))
 
+# ============================================================================
 # ---- 10.23.5a  Leave-one-out cross-validation: multinomial logistic ----
+# ============================================================================
 
 message("\n  Running LOO-CV: multinomial logistic regression ...")
 
@@ -13086,7 +13476,9 @@ if (sum(valid_idx) >= 5) {
             row.names = TRUE)
 }
 
+# ============================================================================
 # ---- 10.23.5b  Leave-one-out cross-validation: random forest ----
+# ============================================================================
 
 message("\n  Running LOO-CV: random forest ...")
 
@@ -13140,7 +13532,9 @@ if (sum(valid_rf) >= 5) {
             row.names = TRUE)
 }
 
+# ============================================================================
 # ---- 10.23.5c  Variable importance (full-data random forest) ----
+# ============================================================================
 
 message("\n  Variable importance (full-data random forest) ...")
 
@@ -13211,7 +13605,9 @@ if (!is.null(rf_full)) {
   }
 }
 
+# ============================================================================
 # ---- 10.23.5d  Permutation test for model significance ----
+# ============================================================================
 
 # FIX 5 (post-SAW review): the 1000x permutation x LOO x multinom loop dominated
 # total runtime. Parameterised below: fast default (300) for interactive runs,
@@ -13333,6 +13729,8 @@ if (nrow(misclass) > 0) {
 # ============================================================================
 # ---- 10.23.7  ROC analysis (one-vs-rest per phenotype) ----
 # ============================================================================
+# One-vs-rest ROC/AUC per endocrine phenotype, identifying which phenotypes
+# the steroidogenic proteome separates well (Virilization) vs poorly (Cushing).
 
 message("\n---- 10.23.7  ROC curves (one-vs-rest) ----")
 
@@ -13965,10 +14363,11 @@ message("\n\n=================================================================="
 message("  SECTION 11 — DLK1-CENTRIC ANALYSES")
 message("==================================================================")
 
-# ---- 11.0  Setup, gene panel, and helper ----------------------------------
+# ============================================================================
+# ---- 11.0  Setup, gene panel, and helper ----
+# ============================================================================
 
-SEC11_DIR <- file.path(OUTDIR, "Section11_DLK1")
-dir.create(SEC11_DIR, showWarnings = FALSE, recursive = TRUE)
+# SEC11_DIR is defined centrally in Section 0.1b (Section11_DLK1).
 
 # Notch axis + transporters + NE marker. ABCD1 included only to mirror the
 # Short Report's DLK1+ABCD1+ proteomic shadow (peroxisomal lipid program).
@@ -14020,7 +14419,9 @@ dlk1_vec_of <- function(sym, mat = dlk1_mat_full) {
 DLK1_OK <- "DLK1" %in% dlk1_detected   # master guard for DLK1-dependent panels
 
 
-# ---- 11.1  DLK1 abundance landscape ---------------------------------------
+# ============================================================================
+# ---- 11.1  DLK1 abundance landscape ----
+# ============================================================================
 # Tests the Short Report claim that DLK1 is uniform & high. Three views:
 #   (a) tumor vs normal, (b) across proteome clusters, (c) across Dx3.
 # Plus a "uniformity" readout (CV + ranked abundance vs other Notch ligands).
@@ -14117,7 +14518,9 @@ if (DLK1_OK) {
 }
 
 
-# ---- 11.2  DLK1 vs the Notch / ABCB1 / SYP axis (core mechanism) -----------
+# ============================================================================
+# ---- 11.2  DLK1 vs the Notch / ABCB1 / SYP axis (core mechanism) ----
+# ============================================================================
 # Correlation matrix across the detected panel (within tumors), plus the
 # mechanistically key scatters with the PREDICTED sign annotated so that
 # concordance vs discordance with Sun/Mariniello is visible at a glance.
@@ -14200,7 +14603,9 @@ if (length(panel_for_cor) >= 2) {
 } else message("  Skip 11.2: <2 panel genes detected.")
 
 
-# ---- 11.3  DLK1 x ABCB1 chemoresistance quadrant (bulk proxy) --------------
+# ============================================================================
+# ---- 11.3  DLK1 x ABCB1 chemoresistance quadrant (bulk proxy) ----
+# ============================================================================
 # Proteomic shadow of Sun et al.'s DLK1+ABCB1+ resistance subset and the
 # Short Report's DLK1+ABCB1+ population. Bulk, so "consistent with" only.
 # DLK1-hi/ABCB1-hi  = resistance-prone; DLK1+/ABCB1-lo = ADC-favorable.
@@ -14245,7 +14650,9 @@ if (DLK1_OK && "ABCB1" %in% dlk1_detected) {
 } else message("  Skip 11.3: need both DLK1 and ABCB1 detected.")
 
 
-# ---- 11.4  DLK1 vs steroidogenic load -------------------------------------
+# ============================================================================
+# ---- 11.4  DLK1 vs steroidogenic load ----
+# ============================================================================
 # Mariniello: DLK1+ regions are MORE steroidogenic. Test whether DLK1-hi
 # tumors carry higher cholesterol-supply load and higher EXPERT_SIGNATURE
 # (directional steroidogenic-rewiring) score.
@@ -14313,7 +14720,9 @@ if (DLK1_OK) {
 } else message("  Skip 11.4: DLK1 not detected.")
 
 
-# ---- 11.5  DLK1 vs fetal / progenitor identity ----------------------------
+# ============================================================================
+# ---- 11.5  DLK1 vs fetal / progenitor identity ----
+# ============================================================================
 # Uses the Section 10.9 identity scores (iddf) if available. Tests the
 # "progenitor-like state" framing directly in this cohort.
 
@@ -14345,7 +14754,9 @@ if (DLK1_OK && exists("iddf")) {
 } else message("  Skip 11.5: DLK1 not detected or iddf (10.9) unavailable.")
 
 
-# ---- 11.6  DLK1 clinical association ---------------------------------------
+# ============================================================================
+# ---- 11.6  DLK1 clinical association ----
+# ============================================================================
 # DLK1-high vs -low survival (median split) via the existing surv_df idiom.
 # Caveat: pediatric ACT prognosis differs from adult ACC; likely underpowered.
 
@@ -14391,7 +14802,121 @@ if (DLK1_OK && exists("surv_df")) {
 } else message("  Skip 11.6: DLK1 not detected or surv_df unavailable.")
 
 
-# ---- 11.7  Genome-wide DLK1 co-expression program + GO --------------------
+# ============================================================================
+# ---- 11.6b  Overall survival by DLK1 x ABCB1 quadrant ----
+# ============================================================================
+# Tests whether the resistance-prone (DLK1-hi/ABCB1-hi) vs ADC-favorable
+# (DLK1-hi/ABCB1-lo) bulk proxy of Sun et al. carries prognostic information.
+# Two contrasts are run:
+#   (1) FOUR-GROUP log-rank across all quadrants (global test);
+#   (2) the FOCUSED TWO-GROUP contrast resistance-prone vs ADC-favorable,
+#       which is the biologically motivated and better-powered comparison.
+# IMPORTANT POWER CAVEAT: with few OS events spread over four ~20-sample groups
+# this analysis is descriptive/underpowered; an event count is reported and a
+# warning is emitted if events are too sparse for the test to be meaningful.
+# Reuses `qdf` (Sample + Quadrant from 11.3) and `surv_df`.
+
+message("\n---- 11.6b  OS by DLK1 x ABCB1 quadrant ----")
+
+if (exists("qdf") && "Quadrant" %in% colnames(qdf) && exists("surv_df")) {
+  
+  # Short, stable quadrant labels for legends/strata.
+  quad_short <- c(
+    "DLK1-hi / ABCB1-hi (resistance-prone)" = "hi/hi (resist.)",
+    "DLK1-hi / ABCB1-lo (ADC-favorable)"    = "hi/lo (ADC-fav.)",
+    "DLK1-lo / ABCB1-hi"                    = "lo/hi",
+    "DLK1-lo / ABCB1-lo"                    = "lo/lo")
+  
+  surv_quad <- surv_df %>%
+    dplyr::inner_join(qdf %>% dplyr::select(Sample, Quadrant),
+                      by = c(".sample_id" = "Sample")) %>%
+    dplyr::filter(is.finite(OS_months_num), OS_months_num > 0,
+                  is.finite(Death_num), !is.na(Quadrant)) %>%
+    dplyr::mutate(Quadrant_short = dplyr::recode(Quadrant, !!!quad_short))
+  
+  if (nrow(surv_quad) >= 8 && dplyr::n_distinct(surv_quad$Quadrant) >= 2) {
+    
+    n_events_total <- sum(surv_quad$Death_num)
+    message("  Samples with OS + quadrant: ", nrow(surv_quad),
+            " | total OS events: ", n_events_total)
+    ev_by_q <- surv_quad %>% dplyr::group_by(Quadrant) %>%
+      dplyr::summarise(n = dplyr::n(), events = sum(Death_num), .groups = "drop")
+    print(ev_by_q)
+    write.csv(ev_by_q, file.path(SEC11_DIR, "11.6b_quadrant_event_counts.csv"),
+              row.names = FALSE)
+    if (n_events_total < 10)
+      message("  WARNING: <10 OS events across all quadrants - results are ",
+              "DESCRIPTIVE ONLY and statistically underpowered.")
+    
+    sv_q <- Surv(time = surv_quad$OS_months_num, event = surv_quad$Death_num)
+    
+    # --- (1) FOUR-GROUP global log-rank ---
+    n_q <- dplyr::n_distinct(surv_quad$Quadrant)
+    lr4 <- tryCatch(survdiff(sv_q ~ Quadrant, data = surv_quad),
+                    error = function(e) NULL)
+    if (!is.null(lr4)) {
+      p4 <- 1 - pchisq(lr4$chisq, df = n_q - 1)
+      message("  (1) Four-group log-rank: chisq=", round(lr4$chisq, 2),
+              ", df=", n_q - 1, ", p=", signif(p4, 3))
+      fit4 <- survfit(sv_q ~ Quadrant_short, data = surv_quad)
+      print(ggsurvplot(
+        fit4, data = surv_quad, pval = TRUE, risk.table = TRUE,
+        palette = c("firebrick", "darkgreen", "darkorange", "purple")[seq_len(n_q)],
+        title = "Overall survival by DLK1 x ABCB1 quadrant (4 groups)",
+        xlab = "Months", legend.title = "Quadrant", ggtheme = theme_minimal()))
+    }
+    
+    # --- (2) FOCUSED two-group: resistance-prone vs ADC-favorable ---
+    two <- surv_quad %>%
+      dplyr::filter(Quadrant %in% c("DLK1-hi / ABCB1-hi (resistance-prone)",
+                                    "DLK1-hi / ABCB1-lo (ADC-favorable)")) %>%
+      dplyr::mutate(Grp = factor(dplyr::recode(Quadrant,
+                                               "DLK1-hi / ABCB1-hi (resistance-prone)" = "Resistance-prone (hi/hi)",
+                                               "DLK1-hi / ABCB1-lo (ADC-favorable)"    = "ADC-favorable (hi/lo)"),
+                                 levels = c("Resistance-prone (hi/hi)", "ADC-favorable (hi/lo)")))
+    
+    if (dplyr::n_distinct(two$Grp) == 2 && nrow(two) >= 8) {
+      sv2 <- Surv(time = two$OS_months_num, event = two$Death_num)
+      lr2 <- survdiff(sv2 ~ Grp, data = two)
+      p2 <- 1 - pchisq(lr2$chisq, df = 1)
+      ev2 <- sum(two$Death_num)
+      message("  (2) Two-group (resistance-prone vs ADC-favorable): n=", nrow(two),
+              ", events=", ev2, ", log-rank p=", signif(p2, 3))
+      fit2 <- survfit(sv2 ~ Grp, data = two)
+      print(ggsurvplot(
+        fit2, data = two, pval = TRUE, risk.table = TRUE,
+        palette = c("firebrick", "darkgreen"),
+        title = "OS: resistance-prone vs ADC-favorable (DLK1-hi only)",
+        xlab = "Months", legend.title = "", ggtheme = theme_minimal()))
+      
+      # Cox HR (ADC-favorable as reference) only if events permit.
+      if (ev2 >= 5) {
+        two$Grp <- relevel(two$Grp, ref = "ADC-favorable (hi/lo)")
+        cox2 <- tryCatch(coxph(Surv(OS_months_num, Death_num) ~ Grp, data = two),
+                         error = function(e) NULL)
+        if (!is.null(cox2)) {
+          c2 <- summary(cox2)
+          message("  Cox HR resistance-prone vs ADC-favorable: HR=",
+                  round(c2$conf.int[1, 1], 2), " (95% CI ",
+                  round(c2$conf.int[1, 3], 2), "-", round(c2$conf.int[1, 4], 2),
+                  "), p=", signif(c2$coefficients[1, 5], 3))
+        }
+      } else {
+        message("  (Cox skipped for two-group: <5 events.)")
+      }
+    } else message("  Skip 11.6b (2): resistance-prone/ADC-favorable groups too small.")
+    
+    write.csv(
+      surv_quad %>% dplyr::select(.sample_id, Quadrant, OS_months_num, Death_num),
+      file.path(SEC11_DIR, "11.6b_quadrant_survival.csv"), row.names = FALSE)
+    
+  } else message("  Skip 11.6b: too few samples with OS + quadrant.")
+} else message("  Skip 11.6b: run 11.3 (qdf) and ensure surv_df is available.")
+
+
+# ============================================================================
+# ---- 11.7  Genome-wide DLK1 co-expression program + GO ----
+# ============================================================================
 # Unbiased: correlate every protein with DLK1 across tumors, rank, then run
 # ORA (existing run_enrichGO) on the top positively / negatively correlated
 # proteins. This is the "what travels with DLK1 in pACT" analysis.
@@ -14463,7 +14988,9 @@ if (DLK1_OK) {
 } else message("  Skip 11.7: DLK1 not detected.")
 
 
-# ---- 11.8  Section 11 summary ---------------------------------------------
+# ============================================================================
+# ---- 11.8  Section 11 summary ----
+# ============================================================================
 message("\n---- 11.8  DLK1 section summary ----")
 message("  11.1 Abundance landscape (T-vs-N, cluster, Dx3, ubiquity ranking)")
 message("  11.2 Notch/ABCB1/SYP co-abundance + predicted-vs-observed signs")
@@ -14479,4 +15006,6 @@ message("   - Expected (Mariniello 2025): DLK1<->steroidogenic load positive.")
 message("   - LIMITATIONS: serum/soluble DLK1 and true single-cell DLK1+ABCB1+ /")
 message("     DLK1+ABCD1+ subsets are NOT testable in bulk proteome; 11.3 is a proxy.")
 message("==================================================================")
+# ============================================================================
 # ---- END SECTION 11 ----
+# ============================================================================
