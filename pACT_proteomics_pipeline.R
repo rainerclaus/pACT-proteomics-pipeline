@@ -3800,6 +3800,8 @@ set.seed(42)
 #   pItem = 0.8    — fraction of samples drawn per iteration
 #   pFeature = 1   — use all features (no feature sub-sampling)
 #   clusterAlg/Linkage — Ward's D2 on Euclidean distances
+# Flush any leftover pdf device before CCP opens its own internal one.
+while (dev.cur() > 1 && names(dev.cur()) == "pdf") try(dev.off(), silent = TRUE)
 ccp_results <- ConsensusClusterPlus(
   d             = as.matrix(z_clust),
   maxK          = 6,
@@ -3873,8 +3875,11 @@ write.csv(as.data.frame(nmf_measures),
 
 # Plot cophenetic, dispersion, silhouette, etc.
 pdf(file.path(SEC8_DIR, "NMF_rank_survey_plots.pdf"), width = 10, height = 6)
-print(plot(nmf_survey))
-dev.off()
+tryCatch(
+  print(plot(nmf_survey)),
+  error   = function(e) message("NMF survey plot failed: ", conditionMessage(e)),
+  finally = dev.off()
+)
 message("NMF rank survey complete.")
 
 # Cophenetic correlation is the main criterion:
@@ -3945,10 +3950,14 @@ consensus_dist <- as.dist(1 - consensus_mat)
 sil <- silhouette(cluster_assignments, consensus_dist)
 
 pdf(file.path(SEC8_DIR, paste0("Silhouette_k", CHOSEN_K, ".pdf")), width = 8, height = 6)
-plot(sil, col = RColorBrewer::brewer.pal(CHOSEN_K, "Set2")[cluster_assignments],
-     main = paste0("Silhouette plot (k = ", CHOSEN_K, ", consensus distance)"),
-     border = NA)
-dev.off()
+tryCatch(
+  plot(sil,
+       col = RColorBrewer::brewer.pal(max(3, CHOSEN_K), "Set2")[cluster_assignments],
+       main = paste0("Silhouette plot (k = ", CHOSEN_K, ", consensus distance)"),
+       border = NA),
+  error   = function(e) message("Silhouette plot failed: ", conditionMessage(e)),
+  finally = dev.off()
+)
 
 sil_summary <- summary(sil)
 message("Mean silhouette width: ", round(sil_summary$avg.width, 3))
@@ -14406,6 +14415,10 @@ message("\n\n=================================================================="
 message("  SECTION 11 — DLK1-CENTRIC ANALYSES")
 message("==================================================================")
 
+# Flush any leftover pdf device (e.g. from an errored pdf()/CCP block in §8)
+# so plots render to the RStudio device, not a dead file.
+while (dev.cur() > 1 && names(dev.cur()) == "pdf") try(dev.off(), silent = TRUE)
+
 # ============================================================================
 # ---- 11.0  Setup, gene panel, helpers, and package guards ----
 # ============================================================================
@@ -14882,7 +14895,7 @@ if (DLK1_OK) {
     dv <- dlk1_v[ok_s]
     # Drop the DLK1 row(s) and near-constant rows.
     dlk1_pid <- dlk1_sel["DLK1"]
-    rs <- matrixStats::rowSds(M, na.rm = TRUE)
+    rs <- apply(M, 1, sd, na.rm = TRUE)
     keep_rows <- which(is.finite(rs) & rs > 0 & rownames(M) != dlk1_pid)
     M <- M[keep_rows, , drop = FALSE]
     
@@ -14890,8 +14903,8 @@ if (DLK1_OK) {
     r_vec <- suppressWarnings(as.numeric(cor(t(M), dv, use = "pairwise.complete.obs")))
     n_eff <- rowSums(is.finite(M) & matrix(is.finite(dv), nrow(M), length(dv), byrow = TRUE))
     # Two-sided p from t-stat.
-    tstat <- r_vec * sqrt((n_eff - 2) / (1 - r_vec^2))
-    pval  <- 2 * pt(-abs(tstat), df = n_eff - 2)
+    tstat <- suppressWarnings(r_vec * sqrt((n_eff - 2) / (1 - r_vec^2)))
+    pval  <- suppressWarnings(2 * pt(-abs(tstat), df = n_eff - 2))
     
     dlk1_coabund <- tibble::tibble(
       ProteinID = rownames(M),
