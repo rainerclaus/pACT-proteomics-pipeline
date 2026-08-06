@@ -16785,6 +16785,495 @@ if (!STEROID_READY) { message("  Skip 10.24-10.31.") } else {
   
 }  # end 10.24-10.31
 
+
+# ============================================================================
+# ---- 10.32  Same-patient samples: replicate concordance ----
+# ============================================================================
+# Nine patients contributed more than one tumour specimen, accounting for 19 of
+# the 83 tumour samples. These are NOT all the same kind of duplicate, and the
+# distinction determines what each comparison means:
+#
+#   TECHNICAL    the same tumour measured twice (21T / 22T, annotated
+#                "remeasurement"). Sets the measurement-reproducibility ceiling.
+#
+#   SPATIAL      separate blocks or regions of one primary tumour (495T/497T,
+#                525T/528T, 7210T/724T, 2bT/2dT, 671T/674T/68T, 111T/114T).
+#                Disagreement adds intratumoural heterogeneity to measurement
+#                noise.
+#
+#   TEMPORAL     primary versus relapse or metastasis (40T/41T, 55T/57T).
+#                Different disease states; duplicates of the PATIENT, not of
+#                the tumour, and expected to differ.
+#
+# Everything is computed twice: on the STEROID PANEL, which is the subject of
+# this manuscript, and on the WHOLE PROTEOME as reference. The two numbers
+# cannot be compared directly, because a 66-protein panel yields a much noisier
+# correlation than several thousand proteins - on simulated data with a true
+# value of r = 0.94, random 66-protein panels spanned r = 0.87 to 0.97 purely
+# by chance. Section 10.33 therefore benchmarks the steroid panel against
+# size-matched random panels drawn from the same proteome, which controls for
+# panel size and for average protein behaviour, and is the only fair way to ask
+# whether steroidogenic proteins are unusually variable within a patient.
+#
+# Four of the nine groupings are NOT recoverable from ID_patient: 21T/22T,
+# 40T/41T and 55T/57T carry different ID_patient values and are documented only
+# in the MET Uebersichtsliste, and the 67/68 link exists only as free text in
+# the comment field. They are hard-coded below and should be checked against
+# the registry before publication.
+#
+# Requires: steroid_long or hm_steroid (Section 10.1), expr_log2 (Section 4),
+#           pheno_a (Section 2), SEC10_DIR, show_plot() (Section 10.0b)
+
+message("\n", strrep("=", 70))
+message("  10.32  SAME-PATIENT SAMPLES: REPLICATE CONCORDANCE")
+message(strrep("=", 70))
+
+N_RANDOM_PANELS <- if (exists("PUBLICATION_RUN") && isTRUE(PUBLICATION_RUN)) 1000L else 200L
+
+# ---------------------------------------------------------------------------
+# 10.32.1  Define the groupings
+# ---------------------------------------------------------------------------
+# Sample labels follow sample_name_alt. The FIRST sample of each group is the
+# one retained by the sensitivity analysis in 10.34, so primaries are listed
+# first and relapses or remeasurements second.
+
+REPLICATE_GROUPS <- tibble::tribble(
+  ~PatientGroup, ~Sample,  ~ReplicateType,
+  "P_67_68",     "671T",   "spatial",
+  "P_67_68",     "674T",   "spatial",
+  "P_67_68",     "68T",    "spatial",
+  "P_11",        "111T",   "spatial",
+  "P_11",        "114T",   "spatial",
+  "P_2",         "2bT",    "spatial",
+  "P_2",         "2dT",    "spatial",
+  "P_49",        "495T",   "spatial",
+  "P_49",        "497T",   "spatial",
+  "P_52",        "525T",   "spatial",
+  "P_52",        "528T",   "spatial",
+  "P_72",        "7210T",  "spatial",
+  "P_72",        "724T",   "spatial",
+  "P_21_22",     "21T",    "technical",
+  "P_21_22",     "22T",    "technical",
+  "P_40_41",     "40T",    "temporal",
+  "P_40_41",     "41T",    "temporal",
+  "P_55_57",     "55T",    "temporal",
+  "P_55_57",     "57T",    "temporal"
+)
+
+REPL_TYPE_COLS <- c(technical = "#1B7837", spatial = "#4575B4", temporal = "#D73027")
+
+# ---------------------------------------------------------------------------
+# 10.32.2  Assemble both matrices
+# ---------------------------------------------------------------------------
+
+.rep_steroid <- NULL
+if (exists("steroid_long")) {
+  .sl <- steroid_long %>%
+    dplyr::select(Gene, Sample, Abundance) %>%
+    dplyr::distinct(Gene, Sample, .keep_all = TRUE) %>%
+    tidyr::pivot_wider(names_from = Sample, values_from = Abundance)
+  .rep_steroid <- as.matrix(.sl[, -1, drop = FALSE]); rownames(.rep_steroid) <- .sl$Gene
+} else if (exists("hm_steroid")) .rep_steroid <- hm_steroid
+
+.rep_global <- if (exists("expr_log2")) as.matrix(expr_log2) else NULL
+
+.canon <- function(x) toupper(gsub("[^A-Za-z0-9]", "", x))
+.resolve <- function(mat) {
+  if (is.null(mat)) return(rep(NA_character_, nrow(REPLICATE_GROUPS)))
+  cn <- colnames(mat); key <- .canon(cn)
+  vapply(REPLICATE_GROUPS$Sample, function(s) {
+    hit <- which(key == .canon(s)); if (length(hit) == 1) cn[hit] else NA_character_
+  }, character(1))
+}
+
+rg <- REPLICATE_GROUPS %>%
+  dplyr::mutate(col_steroid = .resolve(.rep_steroid),
+                col_global  = .resolve(.rep_global))
+
+MATRICES <- list()
+if (!is.null(.rep_steroid)) MATRICES[["Steroid panel"]]  <- list(m = .rep_steroid, col = rg$col_steroid)
+if (!is.null(.rep_global))  MATRICES[["Whole proteome"]] <- list(m = .rep_global,  col = rg$col_global)
+
+message("\n  replicate samples defined : ", nrow(rg))
+for (nm in names(MATRICES)) {
+  mm <- MATRICES[[nm]]
+  message("  ", format(nm, width = 15), " : ", sum(!is.na(mm$col)), "/", nrow(rg),
+          " samples matched, ", nrow(mm$m), " proteins")
+  miss <- rg$Sample[is.na(mm$col)]
+  if (length(miss)) message("      not found: ", paste(miss, collapse = ", "))
+}
+
+REPL_READY <- length(MATRICES) > 0 &&
+  any(vapply(MATRICES, function(x) sum(!is.na(x$col)) >= 4, logical(1)))
+
+if (!REPL_READY) {
+  message("  10.32 skipped: too few replicate samples matched.")
+} else {
+  
+  # ---------------------------------------------------------------------------
+  # 10.32.3  Pairwise concordance, both matrices
+  # ---------------------------------------------------------------------------
+  # Within-patient pairs are compared against ALL between-patient pairs. Without
+  # that reference a within-patient r of 0.95 is uninterpretable, because in a
+  # set of co-regulated proteins unrelated samples may already correlate highly.
+  
+  .pairwise <- function(mat, colv, label) {
+    keep <- !is.na(colv)
+    if (sum(keep) < 4) return(NULL)
+    sub <- mat[, colv[keep], drop = FALSE]
+    colnames(sub) <- rg$Sample[keep]
+    sub <- sub[stats::complete.cases(sub), , drop = FALSE]
+    if (nrow(sub) < 10) return(NULL)
+    grp <- rg$PatientGroup[keep]; typ <- rg$ReplicateType[keep]; nm <- colnames(sub)
+    out <- list()
+    for (i in seq_len(ncol(sub) - 1)) for (j in (i + 1):ncol(sub)) {
+      same <- grp[i] == grp[j]
+      out[[length(out) + 1]] <- tibble::tibble(
+        Matrix = label, S1 = nm[i], S2 = nm[j],
+        Relation = if (same) "same patient" else "different patients",
+        Type = if (same) typ[i] else NA_character_,
+        Pearson  = suppressWarnings(cor(sub[, i], sub[, j])),
+        Spearman = suppressWarnings(cor(sub[, i], sub[, j], method = "spearman")),
+        MedAbsDiff = median(abs(sub[, i] - sub[, j]), na.rm = TRUE),
+        n_features = nrow(sub))
+    }
+    dplyr::bind_rows(out)
+  }
+  
+  pairs_df <- dplyr::bind_rows(lapply(names(MATRICES), function(nm)
+    .pairwise(MATRICES[[nm]]$m, MATRICES[[nm]]$col, nm)))
+  
+  if (nrow(pairs_df) == 0) {
+    message("  10.32: no computable pairs.")
+  } else {
+    
+    write.csv(pairs_df, file.path(SEC10_DIR, "10.32_replicate_pair_concordance.csv"),
+              row.names = FALSE)
+    
+    message("\n  ---- Concordance summary (Pearson r on log2 abundance) ----")
+    print(as.data.frame(
+      pairs_df %>%
+        dplyr::group_by(Matrix, Relation, Type) %>%
+        dplyr::summarise(n = dplyr::n(), median_r = median(Pearson, na.rm = TRUE),
+                         min_r = min(Pearson, na.rm = TRUE),
+                         median_absdiff = median(MedAbsDiff, na.rm = TRUE),
+                         .groups = "drop") %>%
+        dplyr::mutate(dplyr::across(where(is.numeric), ~ round(.x, 3)))), row.names = FALSE)
+    
+    for (.m in unique(pairs_df$Matrix)) {
+      d <- pairs_df %>% dplyr::filter(Matrix == .m)
+      w <- d$Pearson[d$Relation == "same patient"]
+      b <- d$Pearson[d$Relation == "different patients"]
+      if (length(w) >= 2 && length(b) >= 2)
+        message("\n  ", .m, ": within-patient median r = ", signif(median(w), 3),
+                " vs between-patient ", signif(median(b), 3),
+                " (Wilcoxon p = ", signif(suppressWarnings(wilcox.test(w, b)$p.value), 3),
+                "); between-patient pairs above the weakest within-patient pair: ",
+                sum(b > min(w)), "/", length(b))
+    }
+    
+    show_plot(
+      ggplot(pairs_df, aes(x = Relation, y = Pearson,
+                           colour = dplyr::coalesce(Type, "between"))) +
+        geom_violin(data = pairs_df %>% dplyr::filter(Relation == "different patients"),
+                    fill = NA, colour = "grey60", linewidth = 0.4) +
+        geom_jitter(width = 0.14, alpha = 0.75, size = 1.9) +
+        scale_colour_manual(values = c(REPL_TYPE_COLS, between = "grey55"),
+                            name = "Replicate type") +
+        facet_wrap(~ Matrix, scales = "free_y") +
+        theme_minimal() +
+        labs(title = "Same-patient samples versus unrelated samples",
+             subtitle = "Pearson correlation of log2 abundance; between-patient pairs give the reference distribution",
+             x = NULL, y = "Pearson r"))
+    
+    wp <- pairs_df %>% dplyr::filter(Relation == "same patient", !is.na(Type))
+    if (nrow(wp) >= 3) {
+      show_plot(
+        ggplot(wp, aes(x = Type, y = Pearson, colour = Type)) +
+          geom_hline(data = pairs_df %>%
+                       dplyr::filter(Relation == "different patients") %>%
+                       dplyr::group_by(Matrix) %>%
+                       dplyr::summarise(m = median(Pearson, na.rm = TRUE), .groups = "drop"),
+                     aes(yintercept = m), linetype = "dashed", colour = "grey50") +
+          geom_point(size = 2.6) +
+          ggrepel::geom_text_repel(aes(label = paste(S1, S2, sep = " / ")),
+                                   size = 2.5, show.legend = FALSE) +
+          scale_colour_manual(values = REPL_TYPE_COLS) +
+          facet_wrap(~ Matrix, scales = "free_y") +
+          theme_minimal() +
+          labs(title = "Concordance by type of duplication",
+               subtitle = paste0("technical = repeat measurement; spatial = separate blocks of one tumour; ",
+                                 "temporal = primary vs relapse.\nDashed line, median correlation between unrelated samples"),
+               x = NULL, y = "Pearson r") +
+          theme(legend.position = "none"))
+    }
+    
+    # --- the same sample pairs, steroid panel against whole proteome ----------
+    if (dplyr::n_distinct(pairs_df$Matrix) == 2) {
+      wide <- pairs_df %>%
+        dplyr::select(S1, S2, Relation, Type, Matrix, Pearson) %>%
+        tidyr::pivot_wider(names_from = Matrix, values_from = Pearson)
+      if (all(c("Steroid panel", "Whole proteome") %in% colnames(wide))) {
+        show_plot(
+          ggplot(wide, aes(x = `Whole proteome`, y = `Steroid panel`,
+                           colour = dplyr::coalesce(Type, "between"))) +
+            geom_abline(slope = 1, intercept = 0, linetype = "dashed", colour = "grey55") +
+            geom_point(size = 2.2, alpha = 0.85) +
+            ggrepel::geom_text_repel(
+              data = wide %>% dplyr::filter(Relation == "same patient"),
+              aes(label = paste(S1, S2, sep = "/")), size = 2.4, show.legend = FALSE) +
+            scale_colour_manual(values = c(REPL_TYPE_COLS, between = "grey55"),
+                                name = "Replicate type") +
+            theme_minimal() +
+            labs(title = "Steroid panel versus whole proteome, same sample pairs",
+                 subtitle = "Points below the identity line: the steroid panel agrees less well than the proteome overall",
+                 x = "Pearson r, whole proteome", y = "Pearson r, steroid panel"))
+      }
+    }
+    
+    # ---------------------------------------------------------------------------
+    # 10.32.4  Stability of the conclusion-level indices
+    # ---------------------------------------------------------------------------
+    # A reassuring global correlation can coexist with the specific quantities the
+    # manuscript rests on disagreeing, so the seven indices are tested separately.
+    
+    if (exists("idx_mat") && exists("SEVEN_INDICES")) {
+      ic <- .resolve(idx_mat); keep <- !is.na(ic)
+      if (sum(keep) >= 4) {
+        ix <- idx_mat[intersect(SEVEN_INDICES, rownames(idx_mat)), ic[keep], drop = FALSE]
+        colnames(ix) <- rg$Sample[keep]; grp <- rg$PatientGroup[keep]
+        ip <- list()
+        for (i in seq_len(ncol(ix) - 1)) for (j in (i + 1):ncol(ix))
+          ip[[length(ip) + 1]] <- tibble::tibble(
+            S1 = colnames(ix)[i], S2 = colnames(ix)[j],
+            Relation = if (grp[i] == grp[j]) "same patient" else "different patients",
+            Index = rownames(ix), AbsDiff = as.numeric(abs(ix[, i] - ix[, j])))
+        idx_df <- dplyr::bind_rows(ip) %>% dplyr::filter(is.finite(AbsDiff))
+        idx_summ <- idx_df %>%
+          dplyr::group_by(Index, Relation) %>%
+          dplyr::summarise(median_absdiff = median(AbsDiff), .groups = "drop") %>%
+          tidyr::pivot_wider(names_from = Relation, values_from = median_absdiff) %>%
+          dplyr::mutate(ratio = `same patient` / `different patients`)
+        message("\n  ---- Index stability within patient (median |difference|, log2) ----")
+        message("  ratio < 1: the index varies less within a patient than between patients")
+        print(as.data.frame(idx_summ %>%
+                              dplyr::mutate(dplyr::across(where(is.numeric), ~ round(.x, 3)))), row.names = FALSE)
+        write.csv(idx_summ, file.path(SEC10_DIR, "10.32_index_stability.csv"), row.names = FALSE)
+        show_plot(
+          ggplot(idx_df, aes(x = Relation, y = AbsDiff, colour = Relation)) +
+            geom_jitter(width = 0.15, alpha = 0.6, size = 1.6) +
+            stat_summary(fun = median, geom = "crossbar", width = 0.45,
+                         linewidth = 0.4, colour = "grey25") +
+            scale_colour_manual(values = c(`same patient` = "#D73027",
+                                           `different patients` = "grey55")) +
+            facet_wrap(~ Index, scales = "free_y") +
+            theme_minimal() +
+            labs(title = "Stability of the conclusion-level indices within a patient",
+                 subtitle = "Absolute difference between paired samples; lower = more reproducible",
+                 x = NULL, y = expression("|difference| ("*log[2]*")")) +
+            theme(legend.position = "none",
+                  axis.text.x = element_text(angle = 20, hjust = 1)))
+      }
+    } else message("\n  (Index stability skipped: run Part G first for idx_mat.)")
+    
+    # ---------------------------------------------------------------------------
+    # 10.33  Is the steroid panel unusually variable? Size-matched null
+    # ---------------------------------------------------------------------------
+    # The steroid and whole-proteome correlations above cannot be compared
+    # directly: a 66-protein panel gives a much noisier estimate than a
+    # several-thousand-protein one. On simulated data with a true r of 0.94,
+    # random 66-protein panels spanned 0.87 to 0.97 purely by chance. The correct
+    # reference is therefore random panels of the SAME SIZE drawn from the same
+    # proteome and evaluated on the SAME sample pairs, which controls for panel
+    # size and for average protein behaviour. A steroid panel in the lower tail
+    # means steroidogenic proteins are genuinely more variable within a patient
+    # than proteins in general - which would qualify how much weight a single
+    # tumour block can carry.
+    
+    if (!is.null(.rep_global) && !is.null(.rep_steroid)) {
+      
+      message("\n", strrep("-", 70))
+      message("  10.33  STEROID PANEL vs SIZE-MATCHED RANDOM PANELS")
+      message(strrep("-", 70))
+      
+      gk <- !is.na(rg$col_global)
+      gm <- .rep_global[, rg$col_global[gk], drop = FALSE]
+      colnames(gm) <- rg$Sample[gk]
+      gm <- gm[stats::complete.cases(gm), , drop = FALSE]
+      grp_g <- rg$PatientGroup[gk]
+      
+      wp_idx <- which(outer(grp_g, grp_g, "==") & upper.tri(diag(length(grp_g))),
+                      arr.ind = TRUE)
+      st_rows <- intersect(rownames(.rep_steroid), rownames(gm))
+      
+      if (nrow(gm) > 200 && nrow(wp_idx) >= 2 && length(st_rows) >= 10) {
+        
+        .med_r <- function(rows)
+          median(vapply(seq_len(nrow(wp_idx)), function(k)
+            suppressWarnings(cor(gm[rows, wp_idx[k, 1]], gm[rows, wp_idx[k, 2]])),
+            numeric(1)), na.rm = TRUE)
+        
+        obs <- .med_r(st_rows)
+        set.seed(42)
+        null_r <- vapply(seq_len(N_RANDOM_PANELS),
+                         function(b) .med_r(sample(nrow(gm), length(st_rows))), numeric(1))
+        
+        p_lo <- (sum(null_r <= obs) + 1) / (N_RANDOM_PANELS + 1)
+        p_hi <- (sum(null_r >= obs) + 1) / (N_RANDOM_PANELS + 1)
+        
+        message("  panel size                      : ", length(st_rows), " proteins")
+        message("  within-patient median r, steroid: ", signif(obs, 4))
+        message("  random panels, same size        : ", signif(median(null_r), 4),
+                "  (2.5-97.5%: ", signif(quantile(null_r, .025), 3), " - ",
+                signif(quantile(null_r, .975), 3), "; ", N_RANDOM_PANELS, " draws)")
+        message("  one-sided P (steroid lower)     : ", signif(p_lo, 3))
+        message("  one-sided P (steroid higher)    : ", signif(p_hi, 3))
+        message("  -> ", if (p_lo < 0.05)
+          "steroidogenic proteins are MORE variable within a patient than proteins in general."
+          else if (p_hi < 0.05)
+            "steroidogenic proteins are MORE stable within a patient than proteins in general."
+          else
+            "the steroid panel behaves like a random panel of the same size.")
+        
+        write.csv(data.frame(observed_r = obs, null_r = null_r),
+                  file.path(SEC10_DIR, "10.33_size_matched_null.csv"), row.names = FALSE)
+        
+        show_plot(
+          ggplot(data.frame(r = null_r), aes(x = r)) +
+            geom_histogram(bins = 40, fill = "grey75", colour = "grey40") +
+            geom_vline(xintercept = obs, colour = "firebrick", linewidth = 1) +
+            theme_minimal() +
+            labs(title = "Is the steroid panel unusually variable within a patient?",
+                 subtitle = paste0("Grey, ", N_RANDOM_PANELS, " random panels of ",
+                                   length(st_rows), " proteins; red, the steroid panel (r = ",
+                                   signif(obs, 3), ", P = ", signif(min(p_lo, p_hi), 3), ")"),
+                 x = "Within-patient median Pearson r", y = "Random panels"))
+      } else message("  skipped: too few complete features or within-patient pairs.")
+    }
+    
+    # ---------------------------------------------------------------------------
+    # 10.32.5  Verdict
+    # ---------------------------------------------------------------------------
+    message("\n", strrep("-", 70))
+    message("  VERDICT")
+    message(strrep("-", 70))
+    fmt <- function(x) if (length(x)) paste0(signif(median(x), 3), " (n=", length(x), ")") else "n/a"
+    for (.m in unique(pairs_df$Matrix)) {
+      d <- pairs_df %>% dplyr::filter(Matrix == .m)
+      message("  ", .m, ", median Pearson r:")
+      for (tt in c("technical", "spatial", "temporal"))
+        message("    ", format(tt, width = 10), " : ",
+                fmt(d$Pearson[d$Relation == "same patient" & d$Type == tt]))
+      message("    ", format("between", width = 10), " : ",
+              fmt(d$Pearson[d$Relation == "different patients"]))
+    }
+    message("")
+    message("  The 83 tumour samples are not 83 independent observations: 19 come")
+    message("  from 9 patients. Section 10.34 quantifies how much that matters.")
+    message(strrep("-", 70))
+    
+  }  # end pairs computable
+}  # end REPL_READY
+
+# ============================================================================
+# ---- 10.34  Sensitivity: one sample per patient ----
+# ============================================================================
+# Repeats the primary tumour-versus-control comparison on a reduced cohort in
+# which each patient contributes exactly one sample, and reports how far the
+# result moves. Run on the steroid panel AND the whole proteome, since a
+# reviewer may ask about either. The first-listed sample of each group is
+# retained, which by the ordering in REPLICATE_GROUPS is the primary tumour
+# rather than a relapse or remeasurement.
+
+if (exists("REPLICATE_GROUPS") && exists("pheno_a")) {
+  
+  message("\n", strrep("=", 70))
+  message("  10.34  SENSITIVITY: ONE SAMPLE PER PATIENT")
+  message(strrep("=", 70))
+  
+  drop_samples <- REPLICATE_GROUPS %>%
+    dplyr::group_by(PatientGroup) %>% dplyr::slice(-1) %>% dplyr::ungroup() %>%
+    dplyr::pull(Sample)
+  message("  dropping ", length(drop_samples), " of the tumour samples: ",
+          paste(drop_samples, collapse = ", "))
+  
+  .sens <- function(mat, label) {
+    if (is.null(mat)) return(NULL)
+    cn  <- colnames(mat)
+    grp <- pheno_a$Group[match(.canon(cn), .canon(pheno_a$.sample_id))]
+    if (all(is.na(grp)) && "sample_name_alt" %in% colnames(pheno_a))
+      grp <- pheno_a$Group[match(.canon(cn), .canon(pheno_a$sample_name_alt))]
+    ok <- !is.na(grp)
+    if (sum(ok) < 10) return(NULL)
+    keep_red <- ok & !(.canon(cn) %in% .canon(drop_samples))
+    
+    .stats <- function(sel) {
+      g <- grp[sel]; m <- mat[, sel, drop = FALSE]
+      if (!all(c("tumor", "control") %in% g)) return(NULL)
+      tibble::tibble(
+        Protein = rownames(m),
+        fc = rowMeans(m[, g == "tumor",   drop = FALSE], na.rm = TRUE) -
+          rowMeans(m[, g == "control", drop = FALSE], na.rm = TRUE),
+        p  = apply(m, 1, function(v) tryCatch(
+          wilcox.test(v[g == "tumor"], v[g == "control"])$p.value,
+          error = function(e) NA_real_)))
+    }
+    a <- .stats(ok); b <- .stats(keep_red)
+    if (is.null(a) || is.null(b)) return(NULL)
+    dplyr::inner_join(a, b, by = "Protein", suffix = c("_full", "_red")) %>%
+      dplyr::mutate(Matrix = label,
+                    padj_full = p.adjust(p_full, "BH"),
+                    padj_red  = p.adjust(p_red,  "BH"),
+                    sig_full  = padj_full < 0.05,
+                    sig_red   = padj_red  < 0.05,
+                    changed   = sig_full != sig_red)
+  }
+  
+  sens_all <- dplyr::bind_rows(
+    .sens(.rep_steroid, "Steroid panel"),
+    .sens(.rep_global,  "Whole proteome"))
+  
+  if (!is.null(sens_all) && nrow(sens_all) > 0) {
+    write.csv(sens_all, file.path(SEC10_DIR, "10.34_sensitivity_one_per_patient.csv"),
+              row.names = FALSE)
+    for (.m in unique(sens_all$Matrix)) {
+      d <- sens_all %>% dplyr::filter(Matrix == .m)
+      r <- suppressWarnings(cor(d$fc_full, d$fc_red, use = "complete.obs"))
+      message("\n  ", .m, " (", nrow(d), " proteins)")
+      message("    correlation of fold changes, full vs reduced : ", signif(r, 4))
+      message("    significant, full cohort                     : ", sum(d$sig_full, na.rm = TRUE))
+      message("    significant, one per patient                 : ", sum(d$sig_red,  na.rm = TRUE))
+      message("    changing significance status                 : ", sum(d$changed,  na.rm = TRUE))
+      if (.m == "Steroid panel" && any(d$changed, na.rm = TRUE))
+        print(as.data.frame(d %>% dplyr::filter(changed) %>%
+                              dplyr::select(Protein, fc_full, fc_red, padj_full, padj_red) %>%
+                              dplyr::mutate(dplyr::across(where(is.numeric), ~ signif(.x, 3)))), row.names = FALSE)
+    }
+    show_plot(
+      ggplot(sens_all, aes(x = fc_full, y = fc_red, colour = changed)) +
+        geom_abline(slope = 1, intercept = 0, linetype = "dashed", colour = "grey55") +
+        geom_point(size = 1.8, alpha = 0.75) +
+        scale_colour_manual(values = c(`FALSE` = "grey60", `TRUE` = "firebrick"),
+                            labels = c(`FALSE` = "unchanged", `TRUE` = "changes significance"),
+                            name = NULL) +
+        facet_wrap(~ Matrix, scales = "free") +
+        theme_minimal() +
+        labs(title = "Sensitivity to non-independent sampling",
+             subtitle = "Full cohort versus one sample per patient; dashed line, identity",
+             x = expression("log"[2]*" fold change, full cohort"),
+             y = expression("log"[2]*" fold change, one per patient")))
+    message("\n  => Report the fold-change correlation in the Methods or a")
+    message("     supplementary note. It answers directly whether repeated")
+    message("     sampling of nine patients drives the primary result.")
+  } else message("  10.34 skipped: could not resolve group labels for the matrices.")
+}
+
+
+
+
+
+
+
 # ##########################################################################
 # ##                                                                      ##
 ##############################################################################
