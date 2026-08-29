@@ -397,7 +397,12 @@ ggsave_safe_300 <- function(filename, plot = ggplot2::last_plot(), ...) {
   ggsave_safe(filename, plot, dpi = 300, ...)
 }
 
-# Start every run from a clean stack.
+# Start every run from a clean stack. This runs ONCE, before any plotting.
+# Nothing later in the script touches the graphics device: Section 10 draws
+# exclusively through ggplot, and ConsensusClusterPlus writes to its own file
+# device (plot="pdf"). If the RStudio device does become corrupted - the
+# symptom is a repeated "invalid graphics state" or C_palette2 error - the only
+# reliable recovery is graphics.off(), after which RStudio recreates it.
 flush_file_devices(verbose = FALSE)
 
 ##############################################################################
@@ -578,6 +583,7 @@ set.seed(42)
 BASE_DIR  <- normalizePath("/Users/rainerclaus/Desktop/steroids", mustWork = FALSE)
 PATH_EXPR  <- file.path(BASE_DIR, "data/report.pg_matrix_correct.tsv")
 PATH_PHENO <- file.path(BASE_DIR, "sample_information/sample_info.csv")
+PATH_REPLICATES <- file.path(dirname(PATH_PHENO), "replicate_groups.csv")   # patient-level annotation for 10.32; not distributed
 OUTDIR     <- file.path(BASE_DIR, "results_new")   # no trailing slash
 dir.create(OUTDIR, showWarnings = FALSE, recursive = TRUE)
 
@@ -9322,7 +9328,9 @@ if (!glmnet_available) {
             theme(legend.position = "top")
         )
         
-        # Cross-validation plot
+        # Cross-validation plot (glmnet's base-graphics method). Section 9
+        # runs before Section 10's long ggplot sequence, so the device is
+        # still in a base-graphics state here and needs no preparation.
         plot(cv_fit, main = "LASSO Cox: cross-validation curve")
         abline(v = log(cv_fit$lambda.1se), lty = 2, col = "blue")
         
@@ -9415,6 +9423,21 @@ for (.o in names(.s10_optional))
   if (!exists(.o)) message("  NOTE: ", .o, " missing (", .s10_optional[[.o]],
                            ") - dependent panels will be skipped.")
 rm(.s10_need, .s10_missing, .s10_optional)
+# The device may already be unusable when Section 10 begins - for example if an
+# earlier base-graphics call, or a previous aborted run, left RStudioGD in a
+# broken state. Test it once here and discard it if it cannot draw, so that the
+# ~150 plots below start from a working device rather than each failing.
+.dev_test <- tryCatch({
+  suppressWarnings(print(ggplot2::ggplot(data.frame(x = 1, y = 1),
+                                         ggplot2::aes(x, y)) + ggplot2::geom_blank()))
+  TRUE
+}, error = function(e) FALSE)
+if (!.dev_test) {
+  message("  graphics device unusable - discarding it; a clean one will open.")
+  try(grDevices::dev.off(), silent = TRUE)
+} 
+rm(.dev_test)
+
 message("Section 10 prerequisites: OK (Sections 0-8 present).")
 
 # ============================================================================
@@ -9431,24 +9454,77 @@ message("Section 10 prerequisites: OK (Sections 0-8 present).")
 #   name / width / height are accepted and ignored, so the call sites that
 #   carry manuscript panel ids (e.g. "F3C") need no edits.
 show_plot <- function(x, name = NULL, width = NULL, height = NULL, ...) {
-  
+  # Draws to the active graphics device (the RStudio Plots pane) and nothing
+  # else. No files are written.
+  #
+  # Device handling, and why it is exactly this and not more:
+  #   plot.new(), grid.newpage(), dev.new() and par() called on RStudioGD are
+  #   what CORRUPT it - once corrupted, every later plot fails with an
+  #   "invalid graphics state" or C_palette2 error. None of those is used here.
+  #   The only recovery that is safe is to DISCARD the device with dev.off():
+  #   that does not manipulate a broken device, it throws it away, and the
+  #   front end creates a clean one for the next plot. It is attempted once per
+  #   call, so a genuinely unplottable object cannot cause a loop.
   built <- tryCatch({ force(x); TRUE }, error = function(e) {
     message("  [plot] could not be built",
             if (!is.null(name)) paste0(" (", name, ")") else "",
-            ": ", conditionMessage(e))
-    FALSE })
+            ": ", conditionMessage(e)); FALSE })
   if (!built) return(invisible(FALSE))
   
   if (!inherits(x, c("ggplot", "gg", "ggsurvplot", "ggmatrix",
                      "pheatmap", "gtable", "grob", "trellis")))
     return(invisible(base::print(x, ...)))       # tables etc. -> console
   
-  ok <- tryCatch({ base::print(x); TRUE }, error = function(e) {
+  err <- NULL
+  ok <- tryCatch({ base::print(x); TRUE },
+                 error = function(e) { err <<- conditionMessage(e); FALSE })
+  
+  if (!ok) {
+    # Discard the device and try once more on a fresh one.
+    try(grDevices::dev.off(), silent = TRUE)
+    ok <- tryCatch({ base::print(x); TRUE },
+                   error = function(e) { err <<- conditionMessage(e); FALSE })
+    if (ok) message("  [plot] device was reset")
+  }
+  if (!ok)
     message("  [plot] not drawn",
-            if (!is.null(name)) paste0(" (", name, ")") else "",
-            ": ", conditionMessage(e)); FALSE })
+            if (!is.null(name)) paste0(" (", name, ")") else "", ": ", err)
   invisible(ok)
 }
+
+# ---- show_contingency(): grid-safe replacement for mosaicplot() ----
+# mosaicplot() is base graphics. Section 10 draws ~100 ggplot (grid) figures
+# before reaching it, and base graphics on a device that grid has claimed fails
+# with "invalid graphics state" in title(). Wrapping it in show_plot() also
+# misbehaves: mosaicplot() draws as a side effect and returns NULL, so
+# show_plot() then prints "NULL" to the console.
+#
+# This renders the same information entirely in ggplot: cell counts, plus the
+# standardised Pearson residual from the chi-squared test, which shows WHICH
+# cells drive the association - information a mosaic conveys only by area.
+show_contingency <- function(ct, title = "", subtitle = NULL) {
+  if (is.null(ct) || nrow(ct) < 2 || ncol(ct) < 2) {
+    message("  contingency table degenerate (", nrow(ct), "x", ncol(ct),
+            ") - plot skipped."); return(invisible(FALSE))
+  }
+  res <- tryCatch(suppressWarnings(chisq.test(ct))$stdres,
+                  error = function(e) matrix(NA_real_, nrow(ct), ncol(ct),
+                                             dimnames = dimnames(ct)))
+  df <- as.data.frame(as.table(ct)); names(df)[1:3] <- c("Row", "Col", "n")
+  df$stdres <- as.vector(res)
+  show_plot(
+    ggplot(df, aes(x = Col, y = Row, fill = stdres)) +
+      geom_tile(colour = "white", linewidth = 1) +
+      geom_text(aes(label = n), size = 4) +
+      scale_fill_gradient2(low = "#2166AC", mid = "white", high = "#B2182B",
+                           midpoint = 0, na.value = "grey90",
+                           name = "std.\nresidual") +
+      theme_minimal() +
+      labs(title = title, subtitle = subtitle, x = NULL, y = NULL) +
+      theme(panel.grid = element_blank()))
+  invisible(TRUE)
+}
+
 
 #
 # Comprehensive proteomic analysis of steroidogenic enzyme
@@ -10090,8 +10166,17 @@ if(!STEROID_READY){ message("  Skip 10.4.") } else {
     set.seed(42)
     ccps<-ConsensusClusterPlus(as.matrix(zts),maxK=5,reps=500,pItem=0.8,pFeature=1,
                                clusterAlg="hc",innerLinkage="ward.D2",finalLinkage="ward.D2",distance="euclidean",
-                               seed=42,plot=NULL,title=CCPSD)
-    flush_file_devices()   # CCP/ICL open a file device internally
+                               # plot="pdf" (not NULL) is deliberate: in
+                               # ConsensusClusterPlus, plot=NULL means "draw to
+                               # the CURRENT device", and by this point in
+                               # Section 10 that device has been claimed by grid
+                               # (ggplot). CCP then calls layout() internally,
+                               # which fails with "invalid graphics state".
+                               # Writing to CCPSD keeps CCP's diagnostics off
+                               # the screen device and matches how Section 8
+                               # calls it. Only consensusClass is used below.
+                               seed=42,plot="pdf",title=CCPSD)
+    message("  CCP diagnostics written to: ", CCPSD)
     for(k in 2:4){
       scl<-paste0("S",ccps[[k]]$consensusClass); names(scl)<-colnames(zts)
       cdf<-tibble::tibble(Sample=colnames(zts),Steroid_cl=scl,
@@ -10099,7 +10184,10 @@ if(!STEROID_READY){ message("  Skip 10.4.") } else {
       ct<-table(cdf$Steroid_cl,cdf$Proteome_cl)
       fp<-tryCatch(fisher.test(ct,simulate.p.value=TRUE,B=5000)$p.value,error=function(e)NA_real_)
       message("  k=",k," vs proteome: Fisher p=",signif(fp,3))
-      if(nrow(ct)>=2&&ncol(ct)>=2) show_plot(mosaicplot(ct,color=TRUE,main=paste0("Steroid k=",k," vs proteome (p=",signif(fp,3),")")))
+      show_contingency(ct,
+                       title = paste0("Steroid-panel clusters (k=", k, ") vs proteome clusters"),
+                       subtitle = paste0("Cell labels, sample counts; fill, standardised Pearson residual.  ",
+                                         "Fisher P = ", signif(fp, 3)))
     }
     write.csv(cdf,file.path(SEC10_DIR,"10.4_steroid_vs_proteome_clusters.csv"),row.names=FALSE)
   }
@@ -10146,7 +10234,6 @@ if(!STEROID_READY){ message("  Skip 10.5.") } else {
   
   # Flush any orphaned PDF devices (e.g. from earlier ggsave calls)
   # so that pheatmap renders to the interactive plot pane, not a dead PDF
-  flush_file_devices()   # was: pdf-only guard that could never fire
   
   # Category scores per cluster
   csp<-list(); for(cat in intersect(CATEGORY_LEVELS,unique(steroid_categories[steroid_categories!="Other"]))){
@@ -13145,7 +13232,9 @@ if(!STEROID_READY){ message("  Skip 10.17.") } else {
   ct_sa<-table(pheno_t$Steroid_act,pheno_t$Cluster_CCP); show_plot(ct_sa)
   # mosaicplot() errors on a degenerate table; 10.4 already guards this way.
   if (nrow(ct_sa) >= 2 && ncol(ct_sa) >= 2 && all(dim(ct_sa) > 0)) {
-    show_plot(mosaicplot(ct_sa,color=TRUE,main="Steroid activity vs proteome clusters"))
+    show_contingency(ct_sa,
+                     title = "Steroid activity vs proteome clusters",
+                     subtitle = "Cell labels, sample counts; fill, standardised Pearson residual")
   } else message("  10.17: contingency table degenerate - mosaic plot skipped.")
 } # end 10.17
 
@@ -14412,22 +14501,30 @@ if (!all(is.na(loocv_probs_rf))) {
     
     # Plot ROC curves
     if (length(roc_list) >= 1) {
-      # Base R ROC plot
-      plot(NULL, xlim = c(1, 0), ylim = c(0, 1),
-           xlab = "Specificity", ylab = "Sensitivity",
-           main = "ROC curves: endocrine phenotype prediction (RF, LOO-CV)")
-      abline(a = 0, b = 1, lty = 2, col = "grey60")
-      
-      cols_roc <- ENDO_PAL[names(roc_list)]
-      for (i in seq_along(roc_list)) {
-        pheno <- names(roc_list)[i]
-        lines(roc_list[[pheno]], col = cols_roc[i], lwd = 2)
+      # ROC curves in ggplot. This was previously a base-graphics plot, which
+      # cannot be drawn on a device already claimed by grid: it is the only
+      # base-graphics call inside Section 10, and rewriting it means Section 10
+      # now draws exclusively through ggplot and cannot corrupt the device.
+      roc_df_all <- dplyr::bind_rows(lapply(names(roc_list), function(nm) {
+        r <- roc_list[[nm]]
+        if (is.null(r)) return(NULL)
+        a <- tryCatch(as.numeric(pROC::auc(r)), error = function(e) NA_real_)
+        data.frame(Phenotype = paste0(nm, " (AUC=", signif(a, 2), ")"),
+                   Specificity = rev(r$specificities),
+                   Sensitivity = rev(r$sensitivities))
+      }))
+      if (!is.null(roc_df_all) && nrow(roc_df_all) > 0) {
+        show_plot(
+          ggplot(roc_df_all, aes(x = 1 - Specificity, y = Sensitivity,
+                                 colour = Phenotype)) +
+            geom_abline(slope = 1, intercept = 0, linetype = "dashed",
+                        colour = "grey60") +
+            geom_step(linewidth = 0.8) +
+            coord_equal() +
+            theme_minimal() +
+            labs(title = "ROC curves: endocrine phenotype prediction (RF, LOO-CV)",
+                 x = "1 - specificity", y = "Sensitivity", colour = NULL))
       }
-      
-      legend("bottomright",
-             legend = paste0(names(roc_list), " (AUC=",
-                             round(sapply(roc_list, function(r) as.numeric(pROC::auc(r))), 2), ")"),
-             col = cols_roc, lwd = 2, bty = "n")
     }
   }
 }
@@ -14455,12 +14552,12 @@ fp_endo_cl <- tryCatch(
 )
 message("Fisher exact p = ", signif(fp_endo_cl, 4))
 
-# Mosaic plot
-if (sum(ct_endo_cl) > 0) {
-  mosaicplot(ct_endo_cl, color = TRUE, las = 2,
-             main = paste0("Endocrine phenotype × proteome cluster\n(Fisher p = ",
-                           signif(fp_endo_cl, 3), ")"))
-}
+# Contingency display (see show_contingency(): base mosaicplot() fails on a
+# device that grid has claimed, which it has by this point in Section 10)
+show_contingency(ct_endo_cl,
+                 title = "Endocrine phenotype × proteome cluster",
+                 subtitle = paste0("Cell labels, sample counts; fill, standardised Pearson residual.  ",
+                                   "Fisher P = ", signif(fp_endo_cl, 3)))
 
 # Are certain clusters enriched for specific phenotypes?
 # Show axis scores stratified by BOTH cluster and phenotype
@@ -16786,43 +16883,53 @@ if (!STEROID_READY) { message("  Skip 10.24-10.31.") } else {
 }  # end 10.24-10.31
 
 
+
 # ============================================================================
 # ---- 10.32  Same-patient samples: replicate concordance ----
 # ============================================================================
-# Nine patients contributed more than one tumour specimen, accounting for 19 of
-# the 83 tumour samples. These are NOT all the same kind of duplicate, and the
-# distinction determines what each comparison means:
+# Nineteen of the 83 tumour specimens come from nine patients. They are not all
+# the same kind of duplicate, and the site and date annotation (duplicate_
+# samples.xlsx) resolves them into biologically distinct classes:
 #
-#   TECHNICAL    the same tumour measured twice (21T / 22T, annotated
-#                "remeasurement"). Sets the measurement-reproducibility ceiling.
+#   INTRALESIONAL              two blocks of the same lesion. Disagreement is
+#                              intratumoural heterogeneity plus measurement
+#                              noise, and sets the floor against which the
+#                              other classes are read.
+#                              49-5-T/49-7-T, 52-5-T/52-8-T, 21-T/22-T,
+#                              2-b-T/2-d-T
 #
-#   SPATIAL      separate blocks or regions of one primary tumour (495T/497T,
-#                525T/528T, 7210T/724T, 2bT/2dT, 671T/674T/68T, 111T/114T).
-#                Disagreement adds intratumoural heterogeneity to measurement
-#                noise.
+#   INTERLESIONAL SYNCHRONOUS  different lesions of the same patient sampled at
+#                              one operation. Adds between-lesion divergence
+#                              without any temporal component.
+#                              72-10-T / 72-4-T
 #
-#   TEMPORAL     primary versus relapse or metastasis (40T/41T, 55T/57T).
-#                Different disease states; duplicates of the PATIENT, not of
-#                the tumour, and expected to differ.
+#   INTERLESIONAL METACHRONOUS different lesions separated in time, i.e. primary
+#                              versus later metastasis. Adds progression on top
+#                              of between-lesion divergence.
+#                              55-T / 57-T and 40-T / 41-T
 #
-# Everything is computed twice: on the STEROID PANEL, which is the subject of
-# this manuscript, and on the WHOLE PROTEOME as reference. The two numbers
-# cannot be compared directly, because a 66-protein panel yields a much noisier
-# correlation than several thousand proteins - on simulated data with a true
-# value of r = 0.94, random 66-protein panels spanned r = 0.87 to 0.97 purely
-# by chance. Section 10.33 therefore benchmarks the steroid panel against
-# size-matched random panels drawn from the same proteome, which controls for
-# panel size and for average protein behaviour, and is the only fair way to ask
-# whether steroidogenic proteins are unusually variable within a patient.
+#   UNANNOTATED                same patient by ID_patient or by the comment
+#                              field, but absent from duplicate_samples.xlsx,
+#                              so site and date are unknown: 671T/674T/68T and
+#                              111T/114T. Retained and analysed, but reported
+#                              separately so they cannot contaminate the
+#                              annotated classes.
 #
-# Four of the nine groupings are NOT recoverable from ID_patient: 21T/22T,
-# 40T/41T and 55T/57T carry different ID_patient values and are documented only
-# in the MET Uebersichtsliste, and the 67/68 link exists only as free text in
-# the comment field. They are hard-coded below and should be checked against
-# the registry before publication.
+# Because the classes are ordered by how much biology separates the two samples
+# (same lesion < different lesion < different lesion and time), concordance
+# should decline across them. That ordering is what makes the result
+# interpretable: if interlesional pairs agree as closely as intralesional ones,
+# the steroidogenic programme is a property of the patient rather than of the
+# individual lesion.
 #
-# Requires: steroid_long or hm_steroid (Section 10.1), expr_log2 (Section 4),
-#           pheno_a (Section 2), SEC10_DIR, show_plot() (Section 10.0b)
+# Everything is computed on the STEROID PANEL and on the WHOLE PROTEOME.
+#
+# NOTE on 21-T/22-T: the pheno comment field annotates 22T as a
+# "remeasurement", which would make it a technical replicate, whereas
+# duplicate_samples.xlsx records both as primary adrenal tumour without
+# distinguishing block. It is classed intralesional here; if it is in fact the
+# same block re-measured, move it to a separate "technical" class, since it
+# would then estimate measurement noise alone.
 
 message("\n", strrep("=", 70))
 message("  10.32  SAME-PATIENT SAMPLES: REPLICATE CONCORDANCE")
@@ -16831,83 +16938,230 @@ message(strrep("=", 70))
 N_RANDOM_PANELS <- if (exists("PUBLICATION_RUN") && isTRUE(PUBLICATION_RUN)) 1000L else 200L
 
 # ---------------------------------------------------------------------------
-# 10.32.1  Define the groupings
+# 10.32.1  Groupings, from duplicate_samples.xlsx
 # ---------------------------------------------------------------------------
-# Sample labels follow sample_name_alt. The FIRST sample of each group is the
-# one retained by the sensitivity analysis in 10.34, so primaries are listed
-# first and relapses or remeasurements second.
+# Sample = sample_name_alt (the label used in the analysis matrices);
+# SampleID = the registry identifier as given in the annotation table.
+# The FIRST sample of each group is retained by the sensitivity analysis in
+# 10.34, so primaries are listed before metastases.
 
-REPLICATE_GROUPS <- tibble::tribble(
-  ~PatientGroup, ~Sample,  ~ReplicateType,
-  "P_67_68",     "671T",   "spatial",
-  "P_67_68",     "674T",   "spatial",
-  "P_67_68",     "68T",    "spatial",
-  "P_11",        "111T",   "spatial",
-  "P_11",        "114T",   "spatial",
-  "P_2",         "2bT",    "spatial",
-  "P_2",         "2dT",    "spatial",
-  "P_49",        "495T",   "spatial",
-  "P_49",        "497T",   "spatial",
-  "P_52",        "525T",   "spatial",
-  "P_52",        "528T",   "spatial",
-  "P_72",        "7210T",  "spatial",
-  "P_72",        "724T",   "spatial",
-  "P_21_22",     "21T",    "technical",
-  "P_21_22",     "22T",    "technical",
-  "P_40_41",     "40T",    "temporal",
-  "P_40_41",     "41T",    "temporal",
-  "P_55_57",     "55T",    "temporal",
-  "P_55_57",     "57T",    "temporal"
-)
+# The per-patient annotation (registry sample ID, site, sampling date) is
+# clinical data and is not distributed with this code. It is read from a local
+# CSV (PATH_REPLICATES, Section 0.1) with one row per sample and the columns
+#   PatientGroup, Sample, SampleID, Site, Date (YYYY-MM-DD), ReplicateType
+# where ReplicateType is one of: intralesional | interlesional, synchronous |
+# interlesional, metachronous | unannotated. Row order matters: the FIRST row of
+# each PatientGroup is the sample retained in 10.34.
+if (!file.exists(PATH_REPLICATES))
+  stop("10.32: replicate annotation not found: ", PATH_REPLICATES,
+       "\n  (patient-level file, not distributed with the code; see README)")
+REPLICATE_GROUPS <- utils::read.csv(PATH_REPLICATES, stringsAsFactors = FALSE,
+                                    colClasses = "character",
+                                    na.strings = c("", "NA")) %>%
+  tibble::as_tibble() %>%
+  dplyr::mutate(ReplicateType = factor(ReplicateType,
+                                       levels = c("intralesional", "interlesional, synchronous",
+                                                  "interlesional, metachronous", "unannotated")),
+                Date = as.Date(Date))
 
-REPL_TYPE_COLS <- c(technical = "#1B7837", spatial = "#4575B4", temporal = "#D73027")
+REPL_TYPE_COLS <- c(
+  "intralesional"               = "#1B7837",
+  "interlesional, synchronous"  = "#4575B4",
+  "interlesional, metachronous" = "#D73027",
+  "unannotated"                 = "grey55")
+
+# interval between the two samples of a group, in days
+REPL_INTERVAL <- REPLICATE_GROUPS %>%
+  dplyr::group_by(PatientGroup) %>%
+  dplyr::summarise(IntervalDays = if (sum(!is.na(Date)) >= 2)
+    as.numeric(diff(range(Date, na.rm = TRUE))) else NA_real_,
+    .groups = "drop")
+
+message("\n  ---- replicate groups ----")
+print(as.data.frame(
+  REPLICATE_GROUPS %>%
+    dplyr::group_by(PatientGroup, ReplicateType) %>%
+    dplyr::summarise(samples = paste(Sample, collapse = ", "),
+                     sites = paste(unique(stats::na.omit(Site)), collapse = " | "),
+                     .groups = "drop") %>%
+    dplyr::left_join(REPL_INTERVAL, by = "PatientGroup")), row.names = FALSE)
 
 # ---------------------------------------------------------------------------
-# 10.32.2  Assemble both matrices
+# 10.32.2  Assemble both matrices and resolve sample identifiers
 # ---------------------------------------------------------------------------
+# The two matrices are keyed differently: steroid_long$Sample carries
+# sample_name_alt labels ("2bT", "21T"), whereas expr_log2 columns are the
+# canonical run identifier (.sample_id). A direct name match therefore
+# resolves the steroid panel but none of the whole proteome. pheno_a holds
+# both identifiers and is used here as a translation table.
+
+.rep_global <- if (exists("expr_log2")) as.matrix(expr_log2) else NULL
+
+# The steroid matrix is built from whichever source is available. Route 3 makes
+# the block self-sufficient: if Section 10.1 has not been run in this session,
+# steroid_long and hm_steroid do not exist, and the panel is derived by
+# subsetting the whole proteome to the curated gene symbols instead. Without
+# this fallback the steroid layer is silently absent from every plot.
+STEROID_PANEL_FALLBACK <- c(
+  "HMGCR","HMGCS1","SQLE","DHCR7","CYP51A1","LDLR","SCARB1","NPC1","NPC2","STARD3",
+  "STAR","TSPO","VDAC1","CYP11A1","CYP11B1","CYP11B2","CYP17A1","CYP21A2",
+  "HSD3B1","HSD3B2","HSD11B1","HSD11B2","HSD17B1","HSD17B2","HSD17B3","HSD17B4",
+  "HSD17B6","HSD17B10","HSD17B12","HSD17B14","AKR1C1","AKR1C2","AKR1C3","AKR1C4",
+  "AKR1D1","CBR1","SRD5A1","SRD5A2","SRD5A3","SULT2A1","SULT1E1","PAPSS2","STS",
+  "UGT2B7","UGT2B15","UGT2B17","COMT","POR","FDX1","FDXR","CYB5A","H6PD","G6PD",
+  "CYP3A4","CYP3A5","CYP3A7","CYP19A1","CYP1A1","CYP1B1","NR5A1","NR0B1","MC2R",
+  "MRAP","NR4A1","NR4A2","ABCB1","ABCC1","ABCG2","SLCO2B1","SLC10A6","CYP7B1","CYP27A1")
 
 .rep_steroid <- NULL
+.steroid_src <- NA_character_
+
 if (exists("steroid_long")) {
   .sl <- steroid_long %>%
     dplyr::select(Gene, Sample, Abundance) %>%
     dplyr::distinct(Gene, Sample, .keep_all = TRUE) %>%
     tidyr::pivot_wider(names_from = Sample, values_from = Abundance)
   .rep_steroid <- as.matrix(.sl[, -1, drop = FALSE]); rownames(.rep_steroid) <- .sl$Gene
-} else if (exists("hm_steroid")) .rep_steroid <- hm_steroid
-
-.rep_global <- if (exists("expr_log2")) as.matrix(expr_log2) else NULL
-
-.canon <- function(x) toupper(gsub("[^A-Za-z0-9]", "", x))
-.resolve <- function(mat) {
-  if (is.null(mat)) return(rep(NA_character_, nrow(REPLICATE_GROUPS)))
-  cn <- colnames(mat); key <- .canon(cn)
-  vapply(REPLICATE_GROUPS$Sample, function(s) {
-    hit <- which(key == .canon(s)); if (length(hit) == 1) cn[hit] else NA_character_
-  }, character(1))
+  .steroid_src <- "steroid_long (Section 10.1)"
+} else if (exists("hm_steroid") && !is.null(hm_steroid)) {
+  .rep_steroid <- as.matrix(hm_steroid)
+  .steroid_src <- "hm_steroid (Section 10.1, z-scored)"
+} else if (!is.null(.rep_global)) {
+  panel <- if (exists("STEROID_GENES")) STEROID_GENES else STEROID_PANEL_FALLBACK
+  rn    <- rownames(.rep_global)
+  hit   <- rn[toupper(rn) %in% toupper(panel)]
+  if (length(hit) < 10 && exists("protein_annot_filt")) {
+    # rows may be protein IDs rather than symbols; translate via the annotation
+    sc <- intersect(c("Gene", "Genes", "Symbol", "gene_symbol"),
+                    colnames(protein_annot_filt))
+    ic <- intersect(c("ProteinID", "Protein.Group", "Protein.Ids"),
+                    colnames(protein_annot_filt))
+    if (length(sc) && length(ic)) {
+      map <- protein_annot_filt[toupper(protein_annot_filt[[sc[1]]]) %in% toupper(panel), ]
+      hit <- intersect(rn, as.character(map[[ic[1]]]))
+      if (length(hit)) {
+        .rep_steroid <- .rep_global[hit, , drop = FALSE]
+        rownames(.rep_steroid) <- as.character(map[[sc[1]]])[match(hit, as.character(map[[ic[1]]]))]
+      }
+    }
+  }
+  if (is.null(.rep_steroid) && length(hit) >= 10) {
+    .rep_steroid <- .rep_global[hit, , drop = FALSE]
+  }
+  if (!is.null(.rep_steroid))
+    .steroid_src <- paste0("subset of expr_log2 (", nrow(.rep_steroid),
+                           "/", length(panel), " panel proteins found)")
 }
 
+if (is.null(.rep_steroid)) {
+  message("\n  WARNING: the steroid panel could not be built. Run Section 10.1 first,")
+  message("  or check that expr_log2 rows are gene symbols. Steroid-layer plots")
+  message("  will be absent from this section.")
+} else {
+  message("\n  steroid matrix source: ", .steroid_src)
+}
+
+.canon <- function(x) toupper(gsub("[^A-Za-z0-9]", "", as.character(x)))
+
+# ---- diagnostic: what do the identifiers actually look like? --------------
+message("\n  ---- sample identifier formats ----")
+if (!is.null(.rep_steroid))
+  message("  steroid matrix cols : ",
+          paste(utils::head(colnames(.rep_steroid), 4), collapse = ", "))
+if (!is.null(.rep_global))
+  message("  proteome cols       : ",
+          paste(utils::head(colnames(.rep_global), 4), collapse = ", "))
+if (exists("pheno_a")) {
+  for (cc in intersect(c(".sample_id", "sample_name_alt", "file_name"),
+                       colnames(pheno_a)))
+    message("  pheno_a$", format(cc, width = 16), ": ",
+            paste(utils::head(as.character(pheno_a[[cc]]), 3), collapse = ", "))
+}
+
+# ---- resolver -------------------------------------------------------------
+# Returns, for each sample_name_alt in REPLICATE_GROUPS, the matching column
+# name of `mat`, or NA. Four routes are tried in order and the successful one
+# is reported, so a future identifier change is visible rather than silent.
+.resolve <- function(mat, verbose = TRUE, mat_label = "") {
+  n <- nrow(REPLICATE_GROUPS)
+  if (is.null(mat)) return(rep(NA_character_, n))
+  want <- .canon(REPLICATE_GROUPS$Sample)
+  cn   <- colnames(mat)
+  key  <- .canon(cn)
+  
+  # route 1: matrix already keyed on sample_name_alt
+  out <- vapply(want, function(w) {
+    h <- which(key == w); if (length(h) == 1) cn[h] else NA_character_
+  }, character(1))
+  route <- "direct"
+  
+  # route 2: translate sample_name_alt -> another identifier via pheno_a
+  if (sum(!is.na(out)) < n && exists("pheno_a") &&
+      "sample_name_alt" %in% colnames(pheno_a)) {
+    alt_key <- .canon(pheno_a$sample_name_alt)
+    for (idcol in intersect(c(".sample_id", "file_name", "sample_name", "ID_lab"),
+                            colnames(pheno_a))) {
+      cand <- vapply(want, function(w) {
+        r <- which(alt_key == w)
+        if (length(r) != 1) return(NA_character_)
+        h <- which(key == .canon(pheno_a[[idcol]][r]))
+        if (length(h) == 1) cn[h] else NA_character_
+      }, character(1))
+      if (sum(!is.na(cand)) > sum(!is.na(out))) {
+        out <- cand; route <- paste0("via pheno_a$", idcol)
+      }
+      if (sum(!is.na(out)) == n) break
+    }
+  }
+  
+  # route 3: the label appears INSIDE a longer run name. Matching uses the RAW
+  # column names, because .canon() strips the separators that delimit the label
+  # ("X_2bT_A" -> "X2BTA", in which "2BT" can no longer be located). Only
+  # unique hits are accepted, so "21T" will not silently match "121T".
+  if (sum(!is.na(out)) < n) {
+    cand <- out
+    for (i in which(is.na(out))) {
+      lab <- REPLICATE_GROUPS$Sample[i]
+      h <- grep(paste0("(^|[^A-Za-z0-9])", lab, "([^A-Za-z0-9]|$)"), cn,
+                ignore.case = TRUE)
+      if (length(h) != 1)
+        h <- grep(paste0("(^|[^A-Za-z0-9])", lab, "([^A-Za-z0-9]|$)"),
+                  gsub("[._-]", " ", cn), ignore.case = TRUE)
+      if (length(h) == 1) cand[i] <- cn[h]
+    }
+    if (sum(!is.na(cand)) > sum(!is.na(out))) {
+      out <- cand; route <- paste0(route, " + substring")
+    }
+  }
+  
+  if (verbose)
+    message("  ", format(mat_label, width = 15), ": ", sum(!is.na(out)), "/", n,
+            " resolved (", route, ")")
+  out
+}
+
+message("\n  ---- resolution ----")
 rg <- REPLICATE_GROUPS %>%
-  dplyr::mutate(col_steroid = .resolve(.rep_steroid),
-                col_global  = .resolve(.rep_global))
+  dplyr::mutate(col_steroid = .resolve(.rep_steroid, TRUE, "Steroid panel"),
+                col_global  = .resolve(.rep_global,  TRUE, "Whole proteome"))
 
 MATRICES <- list()
-if (!is.null(.rep_steroid)) MATRICES[["Steroid panel"]]  <- list(m = .rep_steroid, col = rg$col_steroid)
-if (!is.null(.rep_global))  MATRICES[["Whole proteome"]] <- list(m = .rep_global,  col = rg$col_global)
+if (!is.null(.rep_steroid) && sum(!is.na(rg$col_steroid)) >= 4)
+  MATRICES[["Steroid panel"]]  <- list(m = .rep_steroid, col = rg$col_steroid)
+if (!is.null(.rep_global) && sum(!is.na(rg$col_global)) >= 4)
+  MATRICES[["Whole proteome"]] <- list(m = .rep_global,  col = rg$col_global)
 
-message("\n  replicate samples defined : ", nrow(rg))
 for (nm in names(MATRICES)) {
-  mm <- MATRICES[[nm]]
-  message("  ", format(nm, width = 15), " : ", sum(!is.na(mm$col)), "/", nrow(rg),
-          " samples matched, ", nrow(mm$m), " proteins")
-  miss <- rg$Sample[is.na(mm$col)]
-  if (length(miss)) message("      not found: ", paste(miss, collapse = ", "))
+  miss <- rg$Sample[is.na(MATRICES[[nm]]$col)]
+  if (length(miss))
+    message("  ", nm, " unmatched: ", paste(miss, collapse = ", "))
 }
 
-REPL_READY <- length(MATRICES) > 0 &&
-  any(vapply(MATRICES, function(x) sum(!is.na(x$col)) >= 4, logical(1)))
-
+REPL_READY <- length(MATRICES) > 0
 if (!REPL_READY) {
-  message("  10.32 skipped: too few replicate samples matched.")
+  message("\n  Neither matrix resolved. Inspect the keys with:")
+  message("    head(colnames(expr_log2), 10)")
+  message("    head(pheno_a[, c('.sample_id','sample_name_alt')], 10)")
+  message("  10.32 skipped.")
 } else {
   
   # ---------------------------------------------------------------------------
@@ -16922,8 +17176,18 @@ if (!REPL_READY) {
     if (sum(keep) < 4) return(NULL)
     sub <- mat[, colv[keep], drop = FALSE]
     colnames(sub) <- rg$Sample[keep]
-    sub <- sub[stats::complete.cases(sub), , drop = FALSE]
-    if (nrow(sub) < 10) return(NULL)
+    # Rows are NOT filtered to complete cases across all samples. Doing so would
+    # discard every protein missing in any one of the 19 samples, which for a
+    # panel where 24 of 66 members are liberal-filter-only can remove most of the
+    # panel and silently return NULL. Correlations below use pairwise-complete
+    # observations instead, and the number of proteins actually used is reported
+    # per pair in n_features.
+    sub <- sub[rowSums(!is.na(sub)) >= 2, , drop = FALSE]
+    if (nrow(sub) < 5) {
+      message("  ", label, ": only ", nrow(sub),
+              " proteins with >=2 non-missing values - skipped.")
+      return(NULL)
+    }
     grp <- rg$PatientGroup[keep]; typ <- rg$ReplicateType[keep]; nm <- colnames(sub)
     out <- list()
     for (i in seq_len(ncol(sub) - 1)) for (j in (i + 1):ncol(sub)) {
@@ -16932,10 +17196,12 @@ if (!REPL_READY) {
         Matrix = label, S1 = nm[i], S2 = nm[j],
         Relation = if (same) "same patient" else "different patients",
         Type = if (same) typ[i] else NA_character_,
-        Pearson  = suppressWarnings(cor(sub[, i], sub[, j])),
-        Spearman = suppressWarnings(cor(sub[, i], sub[, j], method = "spearman")),
+        Pearson  = suppressWarnings(cor(sub[, i], sub[, j],
+                                        use = "pairwise.complete.obs")),
+        Spearman = suppressWarnings(cor(sub[, i], sub[, j], method = "spearman",
+                                        use = "pairwise.complete.obs")),
         MedAbsDiff = median(abs(sub[, i] - sub[, j]), na.rm = TRUE),
-        n_features = nrow(sub))
+        n_features = sum(stats::complete.cases(sub[, c(i, j)])))
     }
     dplyr::bind_rows(out)
   }
@@ -16987,6 +17253,12 @@ if (!REPL_READY) {
              x = NULL, y = "Pearson r"))
     
     wp <- pairs_df %>% dplyr::filter(Relation == "same patient", !is.na(Type))
+    n_unann <- sum(wp$Type == "unannotated", na.rm = TRUE)
+    if (n_unann > 0)
+      message("\n  note: ", n_unann, " pair(s) are same-patient by ID_patient or the",
+              " comment field but\n  absent from duplicate_samples.xlsx; they are",
+              " plotted as 'unannotated' and are\n  excluded from the",
+              " class-ordered comparison in 10.32.3a.")
     if (nrow(wp) >= 3) {
       show_plot(
         ggplot(wp, aes(x = Type, y = Pearson, colour = Type)) +
@@ -17006,6 +17278,161 @@ if (!REPL_READY) {
                                  "temporal = primary vs relapse.\nDashed line, median correlation between unrelated samples"),
                x = NULL, y = "Pearson r") +
           theme(legend.position = "none"))
+    }
+    
+    # --- 10.32.3a  Concordance ordered by biological separation ---------------
+    # The three annotated classes are ordered by how much biology separates the two
+    # samples: same lesion < different lesion, same day < different lesion, later.
+    # Concordance is expected to decline along that order. Departures are the
+    # informative result - if interlesional pairs agree as closely as intralesional
+    # ones, the steroidogenic programme is a property of the patient rather than of
+    # the individual lesion, which bears directly on whether a single block can
+    # represent a tumour.
+    
+    pairs_df <- pairs_df %>%
+      dplyr::left_join(
+        REPLICATE_GROUPS %>% dplyr::select(Sample, PatientGroup),
+        by = c("S1" = "Sample")) %>%
+      dplyr::left_join(REPL_INTERVAL, by = "PatientGroup")
+    
+    ann <- pairs_df %>%
+      dplyr::filter(Relation == "same patient", !is.na(Type),
+                    Type != "unannotated") %>%
+      dplyr::mutate(Type = droplevels(factor(Type, levels = levels(REPLICATE_GROUPS$ReplicateType))))
+    
+    if (nrow(ann) >= 3) {
+      message("\n  ---- Concordance by biological relationship ----")
+      print(as.data.frame(
+        ann %>%
+          dplyr::group_by(Matrix, Type) %>%
+          dplyr::summarise(n = dplyr::n(), median_r = median(Pearson, na.rm = TRUE),
+                           .groups = "drop") %>%
+          dplyr::mutate(median_r = round(median_r, 3))), row.names = FALSE)
+      
+      # does concordance decline along the expected order?
+      for (.m in unique(ann$Matrix)) {
+        d <- ann %>% dplyr::filter(Matrix == .m)
+        med <- tapply(d$Pearson, d$Type, median, na.rm = TRUE)
+        med <- med[!is.na(med)]
+        if (length(med) >= 2)
+          message("  ", .m, ": ",
+                  paste(sprintf("%s %.3f", names(med), med), collapse = "  >  "),
+                  if (!is.unsorted(rev(med))) "   [declines as expected]"
+                  else "   [does NOT decline monotonically]")
+      }
+      
+      show_plot(
+        ggplot(ann, aes(x = Type, y = Pearson, colour = Type)) +
+          geom_hline(data = pairs_df %>%
+                       dplyr::filter(Relation == "different patients") %>%
+                       dplyr::group_by(Matrix) %>%
+                       dplyr::summarise(m = median(Pearson, na.rm = TRUE), .groups = "drop"),
+                     aes(yintercept = m), linetype = "dashed", colour = "grey50") +
+          geom_point(size = 3) +
+          ggrepel::geom_text_repel(aes(label = paste(S1, S2, sep = "/")),
+                                   size = 2.5, show.legend = FALSE) +
+          scale_colour_manual(values = REPL_TYPE_COLS, drop = FALSE) +
+          facet_wrap(~ Matrix, scales = "free_y") +
+          theme_minimal() +
+          labs(title = "Concordance declines with biological separation",
+               subtitle = paste0("Same lesion < different lesion, same day < different lesion, later.  ",
+                                 "Dashed line, median\ncorrelation between unrelated patients"),
+               x = NULL, y = "Pearson r") +
+          theme(legend.position = "none",
+                axis.text.x = element_text(angle = 20, hjust = 1)))
+    }
+    
+    # --- 10.32.3c  Does agreement decay with time between samples? ------------
+    # Only the metachronous pairs carry an interval (497 and 590 days), so this is
+    # descriptive with n = 2 and cannot support a trend test. It is shown because
+    # the interval is the variable that distinguishes those pairs from the
+    # synchronous ones, and a reader will otherwise ask.
+    
+    iv <- pairs_df %>%
+      dplyr::filter(Relation == "same patient", is.finite(IntervalDays))
+    if (nrow(iv) >= 3 && dplyr::n_distinct(iv$IntervalDays) >= 2) {
+      show_plot(
+        ggplot(iv, aes(x = IntervalDays, y = Pearson, colour = Type)) +
+          geom_point(size = 3) +
+          ggrepel::geom_text_repel(aes(label = paste(S1, S2, sep = "/")),
+                                   size = 2.5, show.legend = FALSE) +
+          scale_colour_manual(values = REPL_TYPE_COLS, drop = FALSE) +
+          facet_wrap(~ Matrix, scales = "free_y") +
+          theme_minimal() +
+          labs(title = "Concordance versus time between samples",
+               subtitle = paste0("Descriptive only: ", dplyr::n_distinct(iv$PatientGroup),
+                                 " patients carry a non-zero interval, too few for a trend test"),
+               x = "Days between the two samples", y = "Pearson r"))
+    }
+    
+    # --- 10.32.3b  Standardised separation: the fair cross-matrix comparison ---
+    # Raw correlations are NOT comparable between the two matrices, because their
+    # baselines differ. The whole proteome is dominated by invariant housekeeping
+    # proteins, so even unrelated samples correlate highly; the steroid panel is
+    # small and variable, so unrelated samples correlate weakly. A steroid pair can
+    # therefore show a HIGHER r than a proteome pair while being LESS distinguishable
+    # from unrelated samples (on simulated data: steroid r = 0.99 with separation
+    # z = 7.2, versus proteome r = 0.87 with z = 20.4).
+    #
+    # Separation z expresses each within-patient correlation in standard deviations
+    # above the mean of the between-patient distribution OF THE SAME MATRIX, which
+    # removes the baseline difference and makes the two directly comparable.
+    
+    sep_df <- pairs_df %>%
+      dplyr::group_by(Matrix) %>%
+      dplyr::mutate(base_mean = mean(Pearson[Relation == "different patients"], na.rm = TRUE),
+                    base_sd   = stats::sd(Pearson[Relation == "different patients"], na.rm = TRUE),
+                    Separation = (Pearson - base_mean) / base_sd) %>%
+      dplyr::ungroup() %>%
+      dplyr::filter(Relation == "same patient", is.finite(Separation))
+    
+    if (nrow(sep_df) >= 2) {
+      message("\n  ---- Standardised separation from unrelated samples (SD units) ----")
+      print(as.data.frame(
+        sep_df %>%
+          dplyr::group_by(Matrix, Type) %>%
+          dplyr::summarise(n = dplyr::n(),
+                           median_r = median(Pearson, na.rm = TRUE),
+                           median_z = median(Separation, na.rm = TRUE),
+                           .groups = "drop") %>%
+          dplyr::mutate(dplyr::across(where(is.numeric), ~ round(.x, 2)))), row.names = FALSE)
+      
+      show_plot(
+        ggplot(sep_df, aes(x = Matrix, y = Separation, colour = Type)) +
+          geom_hline(yintercept = 0, colour = "grey50") +
+          geom_point(size = 2.8, position = position_jitter(width = 0.08, height = 0)) +
+          ggrepel::geom_text_repel(aes(label = paste(S1, S2, sep = "/")),
+                                   size = 2.4, show.legend = FALSE) +
+          scale_colour_manual(values = REPL_TYPE_COLS, name = "Replicate type") +
+          theme_minimal() +
+          labs(title = "How distinguishable are same-patient samples, on each layer?",
+               subtitle = paste0("Standard deviations above the mean correlation between unrelated samples ",
+                                 "of the same matrix.\nZero = indistinguishable from unrelated tissue; ",
+                                 "higher = more clearly the same patient"),
+               x = NULL, y = "Separation from unrelated samples (SD)"))
+      
+      # paired: does a given pair separate better on one layer than the other?
+      sw <- sep_df %>%
+        dplyr::select(S1, S2, Type, Matrix, Separation) %>%
+        tidyr::pivot_wider(names_from = Matrix, values_from = Separation)
+      if (all(c("Steroid panel", "Whole proteome") %in% colnames(sw)) && nrow(sw) >= 2) {
+        show_plot(
+          ggplot(sw, aes(x = `Whole proteome`, y = `Steroid panel`, colour = Type)) +
+            geom_abline(slope = 1, intercept = 0, linetype = "dashed", colour = "grey55") +
+            geom_point(size = 2.8) +
+            ggrepel::geom_text_repel(aes(label = paste(S1, S2, sep = "/")),
+                                     size = 2.4, show.legend = FALSE) +
+            scale_colour_manual(values = REPL_TYPE_COLS, name = "Replicate type") +
+            theme_minimal() +
+            labs(title = "Same-patient separation: steroid panel versus whole proteome",
+                 subtitle = paste0("Both axes in SD above unrelated samples of that matrix. ",
+                                   "Points below the identity line:\nthe pair is less distinguishable ",
+                                   "on the steroid layer than across the proteome as a whole"),
+                 x = "Separation, whole proteome (SD)",
+                 y = "Separation, steroid panel (SD)"))
+      }
+      write.csv(sep_df, file.path(SEC10_DIR, "10.32_standardised_separation.csv"),
+                row.names = FALSE)
     }
     
     # --- the same sample pairs, steroid panel against whole proteome ----------
@@ -17032,10 +17459,12 @@ if (!REPL_READY) {
     }
     
     # ---------------------------------------------------------------------------
-    # 10.32.4  Stability of the conclusion-level indices
+    # 10.32.4  Stability of the conclusion-level indices  [steroid panel only]
     # ---------------------------------------------------------------------------
-    # A reassuring global correlation can coexist with the specific quantities the
-    # manuscript rests on disagreeing, so the seven indices are tested separately.
+    # Necessarily steroid-only: the seven indices are defined from the steroid
+    # panel and have no whole-proteome counterpart. Included because a reassuring
+    # global correlation can coexist with the specific quantities the manuscript
+    # rests on disagreeing.
     
     if (exists("idx_mat") && exists("SEVEN_INDICES")) {
       ic <- .resolve(idx_mat); keep <- !is.na(ic)
@@ -17138,15 +17567,29 @@ if (!REPL_READY) {
         write.csv(data.frame(observed_r = obs, null_r = null_r),
                   file.path(SEC10_DIR, "10.33_size_matched_null.csv"), row.names = FALSE)
         
+        # the whole proteome, evaluated on the same sample pairs, as a third
+        # reference: it uses ALL proteins and so carries no panel-size noise
+        obs_global <- .med_r(rownames(gm))
+        message("  whole proteome (all ", nrow(gm), " proteins): ", signif(obs_global, 4))
+        
         show_plot(
           ggplot(data.frame(r = null_r), aes(x = r)) +
             geom_histogram(bins = 40, fill = "grey75", colour = "grey40") +
+            geom_vline(xintercept = obs_global, colour = "steelblue",
+                       linewidth = 0.9, linetype = "dashed") +
             geom_vline(xintercept = obs, colour = "firebrick", linewidth = 1) +
+            annotate("text", x = obs, y = Inf, label = "steroid panel",
+                     colour = "firebrick", vjust = 1.8, hjust = -0.08, size = 3) +
+            annotate("text", x = obs_global, y = Inf, label = "whole proteome",
+                     colour = "steelblue", vjust = 3.4, hjust = -0.08, size = 3) +
             theme_minimal() +
             labs(title = "Is the steroid panel unusually variable within a patient?",
                  subtitle = paste0("Grey, ", N_RANDOM_PANELS, " random panels of ",
-                                   length(st_rows), " proteins; red, the steroid panel (r = ",
-                                   signif(obs, 3), ", P = ", signif(min(p_lo, p_hi), 3), ")"),
+                                   length(st_rows), " proteins drawn from the same proteome ",
+                                   "and scored on the same sample pairs.\nRed, the steroid panel (r = ",
+                                   signif(obs, 3), ", P = ", signif(min(p_lo, p_hi), 3),
+                                   "); blue dashed, all ", nrow(gm), " proteins (r = ",
+                                   signif(obs_global, 3), ")"),
                  x = "Within-patient median Pearson r", y = "Random panels"))
       } else message("  skipped: too few complete features or within-patient pairs.")
     }
@@ -17197,6 +17640,37 @@ if (exists("REPLICATE_GROUPS") && exists("pheno_a")) {
   message("  dropping ", length(drop_samples), " of the tumour samples: ",
           paste(drop_samples, collapse = ", "))
   
+  # Maps sample_name_alt labels onto the column names of a matrix, using the
+  # same routes as .resolve() in 10.32: direct match, translation through
+  # pheno_a, then a unique-substring match on the raw column names.
+  .resolve_drop <- function(cn, labels) {
+    key <- .canon(cn)
+    out <- character(0)
+    for (lab in labels) {
+      w <- .canon(lab); hit <- NA_character_
+      # route 1: the column is the label itself
+      h <- which(key == w); if (length(h) == 1) hit <- cn[h]
+      # route 2: label -> another identifier via pheno_a
+      if (is.na(hit) && exists("pheno_a") && "sample_name_alt" %in% colnames(pheno_a)) {
+        r <- which(.canon(pheno_a$sample_name_alt) == w)
+        if (length(r) == 1)
+          for (idcol in intersect(c(".sample_id", "file_name", "sample_name"),
+                                  colnames(pheno_a))) {
+            h <- which(key == .canon(pheno_a[[idcol]][r]))
+            if (length(h) == 1) { hit <- cn[h]; break }
+          }
+      }
+      # route 3: the label appears as a delimited token inside a longer run name
+      if (is.na(hit)) {
+        h <- grep(paste0("(^|[^A-Za-z0-9])", lab, "([^A-Za-z0-9]|$)"), cn,
+                  ignore.case = TRUE)
+        if (length(h) == 1) hit <- cn[h]
+      }
+      if (!is.na(hit)) out <- c(out, hit)
+    }
+    unique(out)
+  }
+  
   .sens <- function(mat, label) {
     if (is.null(mat)) return(NULL)
     cn  <- colnames(mat)
@@ -17205,7 +17679,26 @@ if (exists("REPLICATE_GROUPS") && exists("pheno_a")) {
       grp <- pheno_a$Group[match(.canon(cn), .canon(pheno_a$sample_name_alt))]
     ok <- !is.na(grp)
     if (sum(ok) < 10) return(NULL)
-    keep_red <- ok & !(.canon(cn) %in% .canon(drop_samples))
+    # Translate the sample_name_alt labels in drop_samples ("114T") into the
+    # matrix column names, which are full run identifiers
+    # ("20231106_OA2_..._B8_11-1-T"). Comparing the two directly - as an
+    # earlier version did - never matches, so nothing was excluded and the
+    # "reduced" cohort was identical to the full one, giving a fold-change
+    # correlation of exactly 1 and zero significance changes. The resolver
+    # from 10.32 already does this translation, so it is reused here.
+    drop_cols <- .resolve_drop(cn, drop_samples)
+    keep_red  <- ok & !(cn %in% drop_cols)
+    
+    n_dropped <- sum(ok & (cn %in% drop_cols))
+    if (n_dropped < length(drop_samples))
+      message("  WARNING [", label, "]: only ", n_dropped, " of ",
+              length(drop_samples), " samples could be matched and dropped.",
+              if (n_dropped == 0) " The reduced cohort equals the full cohort;"
+              else " The reduced cohort is incomplete;",
+              " results below are not a valid sensitivity analysis.")
+    else
+      message("  ", label, ": dropped ", n_dropped, " sample(s); ",
+              sum(keep_red), " of ", sum(ok), " retained.")
     
     .stats <- function(sel) {
       g <- grp[sel]; m <- mat[, sel, drop = FALSE]
@@ -17259,7 +17752,8 @@ if (exists("REPLICATE_GROUPS") && exists("pheno_a")) {
         facet_wrap(~ Matrix, scales = "free") +
         theme_minimal() +
         labs(title = "Sensitivity to non-independent sampling",
-             subtitle = "Full cohort versus one sample per patient; dashed line, identity",
+             subtitle = paste0("Full cohort versus one sample per patient (",
+                               length(drop_samples), " samples removed); dashed line, identity"),
              x = expression("log"[2]*" fold change, full cohort"),
              y = expression("log"[2]*" fold change, one per patient")))
     message("\n  => Report the fold-change correlation in the Methods or a")
@@ -17270,1325 +17764,89 @@ if (exists("REPLICATE_GROUPS") && exists("pheno_a")) {
 
 
 
-
-
-
-
-# ##########################################################################
-# ##                                                                      ##
-##############################################################################
-##                                                                          ##
-##  SECTION 11 — DLK1-CENTRIC ANALYSES                                      ##
-##                                                                          ##
-##############################################################################
-
-ensure_dir(SEC11_DIR)   # re-assert: a synced folder can evict an empty dir
-#   Narrative flow (revised 2026-06-30):
-#     A  TECHNICAL FOUNDATION
-#        11.0  Setup, gene panel, helpers, package guards
-#        11.1  Detection quality & imputation status (GATES all below)
-#     B  ABUNDANCE & CORRELATION STRUCTURE
-#        11.2  DLK1 abundance landscape (T-vs-N, cluster, Dx3, rank)
-#        11.3  DLK1 vs the Notch / ABCB1 / SYP axis (full, one block)
-#        11.4  DLK1 x ABCB1 chemoresistance quadrant (bulk proxy)
-#     C  CO-REGULATORY PROGRAM & SIGNATURES
-#        11.5  Genome-wide DLK1 co-abundance ranking + GO ORA
-#        11.6  DLK1 co-abundance NETWORK (soft-threshold modules +
-#              hard-threshold Louvain communities, hubs)
-#        11.7  GPI-anchor / ER-secretory module (dominant correlate)
-#        11.8  DLK1 vs steroidogenic load + individual enzymes
-#        11.9  DLK1 vs fetal / progenitor identity
-#        11.10 Cross-omic RNA-vs-protein concordance (matched)
-#     D  PHENOTYPE & CLINICAL
-#        11.11 DLK1 clinical association (KM median-split + Cox)
-#        11.12 OS by DLK1 x ABCB1 quadrant (4-group + focused 2-group)
-#     E  SYNTHESIS
-#        11.13 Manuscript-ready key numbers
-#        11.14 Section summary
+# ============================================================================
+# ---- Export: sample identifiers of the final proteomic analysis set --------
+# ============================================================================
+# Writes one row per analysed specimen (the set actually used downstream, i.e.
+# after QC filtering and EXCLUDE_SAMPLES), with run identifier, short label,
+# patient ID, sex and the remaining clinical identifiers.
 #
-#   Literature anchors:
-#   - Sun et al., Nat Commun 2025: DLK1 is a surface antigen high in
-#     ACC; SUPPRESSES NOTCH1, MAINTAINS ABCB1 (P-gp) -> ADC/chemo-
-#     resistance. DLK1 also regulates SYP via NOTCH1.
-#   - Mariniello et al., Cancer Commun 2025: DLK1 marks an adreno-
-#     cortical stem/progenitor program, predicts malignancy; DLK1+
-#     regions are MORE steroidogenic.
-#   - Fincke/Claus et al. (pACT manuscript, this work): DLK1 uniform
-#     & high across pediatric ACT; DLK1-ABCB1 adult axis NOT
-#     reproduced in bulk proteome; DLK1 co-abundance links to GPI-
-#     anchor biosynthesis, ER targeting/secretion, and steroidogenesis.
-#
-#   What BULK PROTEOME can / cannot test:
-#   - CAN: bulk DLK1 abundance, co-abundance with Notch/ABCB1/SYP,
-#     DLK1xABCB1 quadrant, DLK1<->steroidogenic load, DLK1<->fetal
-#     identity, genome-wide co-abundance program + network.
-#   - CANNOT (flagged): serum/soluble cleaved DLK1, and true single-
-#     cell DLK1+ABCB1+ vs DLK1+ABCD1+ subpopulations. 11.4 is a bulk
-#     proxy ("consistent with" only).
-#
-#   NA-handling policy: the section PROCEEDS even if DLK1 is poorly
-#   detected (MS dropout of low-abundance surface proteins is common).
-#   Each sub-block guards against zero usable rows and emits a message
-#   rather than aborting.
-#
-#   Reuses: expr_log2_t, expr_raw, z_score_normalized_data, pheno_a,
-#   pheno_t, surv_df, Cluster_CCP, Dx3, cluster_pal, GROUP_COLORS_TN,
-#   pick_best_row_per_symbol(), score_markers(), protein_annot_filt,
-#   protein_annot, STEROID_MODULES, STEROID_GENES, EXPERT_SIGNATURE,
-#   run_enrichGO(), iddf (Section 10.9 identity scores).
-#
-#
+# Run any time after Section 2, where pheno_a is created. Requires only
+# pheno_a and SEC1_DIR (or set OUTDIR_TABLE below).
 
-message("\n\n==================================================================")
-message("  SECTION 11 — DLK1-CENTRIC ANALYSES")
-message("==================================================================")
+OUTDIR_TABLE <- if (exists("OUTDIR")) OUTDIR else "."
+OUTSTEM      <- "Sample_IDs_final_proteomic_analysis_set"
 
-# Flush any leftover pdf device (e.g. from an errored pdf()/CCP block in §8)
-# so plots render to the RStudio device, not a dead file.
-flush_file_devices()   # was: pdf-only guard that could never fire
+stopifnot(exists("pheno_a"))
 
-# ============================================================================
-# ---- 11.0  Setup, gene panel, helpers, and package guards ----
-# ============================================================================
+# ---- columns: identifiers first, then clinical ---------------------------
+want <- c(
+  # identifiers
+  ".sample_id", "sample_name_alt", "sample_name", "file_name",
+  "plate", "position", "ID_lab", "ID_patient",
+  # group and diagnosis
+  "Group", "sample_type", "Diagnosis", "Dx3", "Cluster_CCP",
+  # clinical
+  "Sex", "Sex_label", "Age_at_diagnosis", "Date_of_diagnosis",
+  "Endocrine_phenotype", "EndoPhenotype", "Functional_activ",
+  "TP53", "syndrom", "Ki67_index", "COG_stadium", "tumor_stage",
+  "pT", "Distant_metastases", "R_status",
+  "Death", "OS_days", "LastFollowUp", "comment")
 
-# SEC11_DIR is defined centrally in Section 0.1b (Section11_DLK1).
+sample_tbl <- pheno_a[, intersect(want, colnames(pheno_a)), drop = FALSE]
 
-# igraph is loaded in Section 0; WGCNA is optional (soft-threshold network in
-# 11.6). Guard so the section still runs if WGCNA is absent.
-WGCNA_OK <- requireNamespace("WGCNA", quietly = TRUE)
-if (!WGCNA_OK) {
-  message("  NOTE: 'WGCNA' not installed - the soft-threshold (11.6a) network ",
-          "will use a base-R fallback. Install with install.packages('WGCNA') ",
-          "for the canonical scale-free soft-power version.")
+# ---- flag specimens sharing a patient ------------------------------------
+# ID_patient alone misses four links (21T/22T, 40T/41T, 55T/57T carry different
+# ID_patient values; 67/68 is recorded only in the comment field), so the
+# groups established in Section 10.32 are used where available.
+sample_tbl$PatientGroup   <- NA_character_
+sample_tbl$ReplicateType  <- NA_character_
+if (exists("REPLICATE_GROUPS") && "sample_name_alt" %in% colnames(sample_tbl)) {
+  m <- match(toupper(sample_tbl$sample_name_alt),
+             toupper(REPLICATE_GROUPS$Sample))
+  sample_tbl$PatientGroup  <- REPLICATE_GROUPS$PatientGroup[m]
+  sample_tbl$ReplicateType <- as.character(REPLICATE_GROUPS$ReplicateType[m])
 }
-IGRAPH_OK <- requireNamespace("igraph", quietly = TRUE)
+sample_tbl$MultipleSamplesPerPatient <- !is.na(sample_tbl$PatientGroup)
 
-# Notch axis + transporters + NE marker. ABCD1 included to mirror the
-# manuscript's DLK1+ABCD1+ proteomic shadow (peroxisomal lipid program).
-DLK1_PANEL <- c(
-  "DLK1",                                            # principal marker
-  "NOTCH1", "JAG1", "JAG2", "DLL1", "DLL3", "DLL4",  # Notch axis
-  "ABCB1", "ABCC1", "ABCG2", "ABCD1",                # efflux / peroxisomal
-  "SYP",                                             # synaptophysin (NE; NOTCH1-regulated)
-  "IGF2"                                             # fetal/progenitor co-marker
-)
+# ---- effective patient identifier ----------------------------------------
+# PatientGroup where a patient contributed more than one specimen, otherwise
+# ID_patient. This is the column to count when reporting patient numbers.
+sample_tbl$Patient_effective <- ifelse(
+  is.na(sample_tbl$PatientGroup),
+  paste0("P_", sample_tbl$ID_patient),
+  sample_tbl$PatientGroup)
 
-# Directional predictions from the two adult papers, used to annotate
-# concordance. Sign = expected sign of Pearson r WITH DLK1.
-DLK1_PRED_SIGN <- c(
-  NOTCH1 = -1,   # DLK1 suppresses NOTCH1 (Sun)
-  SYP    = +1,   # DLK1 -> (low NOTCH1) -> SYP retained (Sun)
-  ABCB1  = +1,   # DLK1 maintains ABCB1 (Sun)
-  JAG1   = +1, JAG2 = +1, DLL1 = +1, DLL4 = +1,  # co-expressed ligands
-  IGF2   = +1    # shared fetal/progenitor program (Mariniello)
-)
+sample_tbl <- sample_tbl[order(sample_tbl$Group,
+                               sample_tbl$sample_name_alt), , drop = FALSE]
 
-# Tumor-only matrices mirror the rest of Section 10. z_score_normalized_data is
-# full-cohort (tumor+control): subset to tumor for within-tumor correlations,
-# keep full for the T-vs-N contrast in 11.2.
-dlk1_mat_full <- z_score_normalized_data
-dlk1_ids_full <- colnames(dlk1_mat_full)
-tumor_cols    <- intersect(pheno_t$.sample_id, dlk1_ids_full)
-dlk1_mat_tum  <- dlk1_mat_full[, tumor_cols, drop = FALSE]
+# ---- write ---------------------------------------------------------------
+csv_path <- file.path(OUTDIR_TABLE, paste0(OUTSTEM, ".csv"))
+write.csv(sample_tbl, csv_path, row.names = FALSE, na = "")
 
-# Resolve the actual column names in protein_annot_filt rather than assuming
-# them: the symbol column may be "Symbol", "Gene", "gene_symbol", "GeneSymbol",
-# etc., and the protein-ID column "ProteinID", "Protein.IDs", "id", etc. This
-# keeps 11.5/11.6/11.7/11.8 working regardless of the upstream naming used in
-# Sections 0-10. pick_best_row_per_symbol() handles its own lookups; these two
-# names are only for the places where we touch the annotation table directly.
-.resolve_col <- function(df, candidates, role) {
-  hit <- intersect(candidates, colnames(df))
-  if (length(hit) >= 1) return(hit[1])
-  # case-insensitive fallback
-  lc <- tolower(colnames(df))
-  for (cand in candidates) {
-    j <- which(lc == tolower(cand))
-    if (length(j) >= 1) return(colnames(df)[j[1]])
-  }
-  stop("Section 11 could not find a ", role, " column in protein_annot_filt ",
-       "(looked for: ", paste(candidates, collapse = ", "),
-       "; present: ", paste(colnames(df), collapse = ", "), ").")
-}
-SYM_COL <- .resolve_col(
-  protein_annot_filt,
-  c("Symbol", "Gene", "GeneSymbol", "gene_symbol", "gene_name", "geneName",
-    "Gene.name", "hgnc_symbol", "SYMBOL"),
-  "gene-symbol")
-PID_COL <- .resolve_col(
-  protein_annot_filt,
-  c("ProteinID", "Protein.IDs", "ProteinIDs", "Protein_ID", "protein_id",
-    "Protein.Ids", "Accession", "accession", "Majority.protein.IDs", "id"),
-  "protein-ID")
-message("  Annotation columns resolved: symbol = '", SYM_COL,
-        "', protein-ID = '", PID_COL, "'.")
-
-# Resolve best proteomic row per panel gene (variance-based; existing helper).
-dlk1_sel <- pick_best_row_per_symbol(DLK1_PANEL, dlk1_mat_full, protein_annot_filt)
-dlk1_detected <- names(dlk1_sel)
-message("  DLK1 panel detected in proteome: ",
-        length(dlk1_detected), "/", length(DLK1_PANEL),
-        " (", paste(dlk1_detected, collapse = ", "), ")")
-if (!("DLK1" %in% dlk1_detected)) {
-  message("  NOTE: DLK1 itself was NOT robustly detected. Per analysis policy ",
-          "the section proceeds; DLK1-dependent panels will soft-skip.")
+if (requireNamespace("openxlsx", quietly = TRUE)) {
+  openxlsx::write.xlsx(sample_tbl, file.path(OUTDIR_TABLE, paste0(OUTSTEM, ".xlsx")),
+                       overwrite = TRUE, asTable = TRUE)
 }
 
-# Convenience: per-sample abundance vector for one symbol (NA vector if absent).
-dlk1_vec_of <- function(sym, mat = dlk1_mat_full) {
-  pid <- dlk1_sel[sym]
-  if (is.na(pid) || !(pid %in% rownames(mat))) {
-    return(setNames(rep(NA_real_, ncol(mat)), colnames(mat)))
-  }
-  setNames(as.numeric(mat[pid, ]), colnames(mat))
+# ---- summary -------------------------------------------------------------
+message("\n", strrep("=", 62))
+message("  FINAL PROTEOMIC ANALYSIS SET")
+message(strrep("=", 62))
+message("  specimens            : ", nrow(sample_tbl))
+print(table(sample_tbl$Group, useNA = "ifany"))
+if ("Dx3" %in% colnames(sample_tbl)) {
+  message("  tumours by diagnosis :")
+  print(table(sample_tbl$Dx3[sample_tbl$Group == "tumor"], useNA = "ifany"))
 }
-
-DLK1_OK <- "DLK1" %in% dlk1_detected   # master guard for DLK1-dependent panels
-
-
-# ============================================================================
-# ===========  PART A — TECHNICAL FOUNDATION  ===============================
-# ============================================================================
-
-# ============================================================================
-# ---- 11.1  Detection quality & imputation status (gates everything below) ----
-# ============================================================================
-# RATIONALE (load-bearing for the manuscript's central negative result):
-# the DLK1-ABCB1 discordance is only interpretable if ABCB1 is genuinely
-# MEASURED rather than mostly imputed. Mass-spec routinely drops large
-# polytopic membrane transporters such as ABCB1 (P-gp). Here we quantify, for
-# every panel protein, the fraction of TUMOR samples with a real (non-imputed,
-# i.e. originally non-missing) value. `expr_raw` retains the original NAs prior
-# to filtering/imputation, so completeness = mean(!is.na(expr_raw)).
-# This block runs FIRST because its ABCB1 verdict conditions how 11.3/11.4 are
-# interpreted, and its DLK1 verdict conditions the whole section.
-
-message("\n---- 11.1  Panel detection quality (non-imputed fraction) ----")
-
-dq_tbl <- NULL  # created here so later blocks (11.13) can test exists()
-
-if (exists("expr_raw")) {
-  # Tumor sample IDs.
-  tum_ids_dq <- intersect(pheno_t$.sample_id, colnames(expr_raw))
-  raw_tum <- expr_raw[, tum_ids_dq, drop = FALSE]
-  
-  # Resolve each panel gene to its best proteomic row, then read completeness
-  # from the RAW (pre-imputation) matrix at that ProteinID.
-  dq_sel <- pick_best_row_per_symbol(DLK1_PANEL, expr_raw, protein_annot)
-  
-  if (length(dq_sel) >= 1) {
-    dq_tbl <- lapply(names(dq_sel), function(sym) {
-      pid <- dq_sel[sym]
-      if (is.na(pid) || !(pid %in% rownames(raw_tum)))
-        return(tibble::tibble(Gene = sym, ProteinID = NA_character_,
-                              n_detected = 0L, n_total = ncol(raw_tum),
-                              pct_complete = 0))
-      v <- as.numeric(raw_tum[pid, ])
-      tibble::tibble(Gene = sym, ProteinID = pid,
-                     n_detected = sum(is.finite(v)),
-                     n_total = length(v),
-                     pct_complete = 100 * mean(is.finite(v)))
-    }) %>% dplyr::bind_rows() %>% dplyr::arrange(dplyr::desc(pct_complete))
-    
-    write.csv(dq_tbl, file.path(SEC11_DIR, "11.1_panel_detection_quality.csv"),
-              row.names = FALSE)
-    message("  Non-imputed (raw-detected) fraction per panel protein, tumors:")
-    safe_print(as.data.frame(dq_tbl), row.names = FALSE)
-    
-    # Explicit verdicts that govern downstream interpretation.
-    dlk1_row  <- dq_tbl %>% dplyr::filter(Gene == "DLK1")
-    abcb1_row <- dq_tbl %>% dplyr::filter(Gene == "ABCB1")
-    if (nrow(dlk1_row) == 1)
-      message("  >>> DLK1 detected (non-imputed) in ", round(dlk1_row$pct_complete, 1),
-              "% of tumors.")
-    if (nrow(abcb1_row) == 1) {
-      ap <- abcb1_row$pct_complete
-      verdict <- if (ap >= 70) "WELL-MEASURED: DLK1-ABCB1 discordance is robust." else
-        if (ap >= 30) "PARTIAL: interpret DLK1-ABCB1 with caution." else
-          "SPARSE: DLK1-ABCB1 correlation is largely uninterpretable (mostly imputed)."
-      message("  >>> ABCB1 detected in ", round(ap, 1), "% of tumors (raw). ", verdict)
-    }
-    
-    safe_print(ggplot(dq_tbl, aes(x = reorder(Gene, pct_complete), y = pct_complete,
-                                  fill = pct_complete)) +
-                 geom_col() + coord_flip() +
-                 geom_hline(yintercept = c(30, 70), linetype = "dashed", color = "grey50") +
-                 scale_fill_gradient(low = "firebrick", high = "darkgreen", limits = c(0, 100)) +
-                 theme_minimal() + theme(legend.position = "none") +
-                 labs(title = "Detection completeness of DLK1 / Notch / ABC panel (tumors)",
-                      subtitle = "Raw (pre-imputation) values; dashed = 30% / 70% guides",
-                      x = "", y = "% tumors with non-imputed value"))
-  } else message("  Skip 11.1: no panel genes resolved in expr_raw.")
-} else message("  Skip 11.1: expr_raw (pre-imputation matrix) not available.")
-
-
-# ============================================================================
-# ===========  PART B — ABUNDANCE & CORRELATION STRUCTURE  ==================
-# ============================================================================
-
-# ============================================================================
-# ---- 11.2  DLK1 abundance landscape ----
-# ============================================================================
-# Tests the manuscript claim that DLK1 is uniform & high. Views:
-#   (a) tumor vs control, (b) across proteome clusters, (c) across Dx3,
-#   (d) uniformity readout (CV on log2 scale + rank vs other Notch ligands).
-
-message("\n---- 11.2  DLK1 abundance landscape ----")
-
-if (DLK1_OK) {
-  dlk1_v <- dlk1_vec_of("DLK1")
-  
-  abund_df <- tibble::tibble(
-    Sample = names(dlk1_v),
-    DLK1   = dlk1_v
-  ) %>%
-    dplyr::left_join(pheno_a %>% dplyr::select(.sample_id, Group),
-                     by = c("Sample" = ".sample_id")) %>%
-    dplyr::left_join(pheno_t %>% dplyr::select(.sample_id, Cluster_CCP, Dx3),
-                     by = c("Sample" = ".sample_id"))
-  
-  # (a) Tumor vs control
-  df_tn <- abund_df %>% dplyr::filter(!is.na(Group), !is.na(DLK1))
-  if (dplyr::n_distinct(df_tn$Group) >= 2) {
-    wp_tn <- tryCatch(
-      wilcox.test(DLK1 ~ Group, data = df_tn)$p.value, error = function(e) NA_real_)
-    safe_print(ggplot(df_tn, aes(x = Group, y = DLK1, color = Group)) +
-                 geom_violin(fill = NA, alpha = 0.5) +
-                 geom_jitter(width = 0.12, size = 2, alpha = 0.6) +
-                 scale_color_manual(values = GROUP_COLORS_TN, drop = FALSE) +
-                 theme_minimal() + theme(legend.position = "none") +
-                 labs(title = paste0("DLK1 abundance: tumor vs control (Wilcoxon p=",
-                                     signif(wp_tn, 2), ")"),
-                      x = "", y = "DLK1 (z-score)"))
-  }
-  
-  # (b) Across proteome clusters
-  df_cl <- abund_df %>% dplyr::filter(!is.na(Cluster_CCP), !is.na(DLK1))
-  if (nrow(df_cl) > 0 && dplyr::n_distinct(df_cl$Cluster_CCP) >= 2) {
-    kw_cl <- tryCatch(
-      kruskal.test(DLK1 ~ Cluster_CCP, data = df_cl)$p.value, error = function(e) NA_real_)
-    safe_print(ggplot(df_cl, aes(x = Cluster_CCP, y = DLK1, fill = Cluster_CCP)) +
-                 geom_violin(alpha = 0.4) +
-                 geom_jitter(width = 0.12, size = 1.6, alpha = 0.6) +
-                 scale_fill_manual(values = cluster_pal) +
-                 theme_minimal() + theme(legend.position = "none") +
-                 labs(title = paste0("DLK1 across proteome clusters (Kruskal p=",
-                                     signif(kw_cl, 2), ")"),
-                      x = "", y = "DLK1 (z-score)"))
-  }
-  
-  # (c) Across Dx3 (ACC/ACA/ACX)
-  df_dx <- abund_df %>% dplyr::filter(!is.na(Dx3), !is.na(DLK1))
-  if (nrow(df_dx) > 0 && dplyr::n_distinct(df_dx$Dx3) >= 2) {
-    kw_dx <- tryCatch(
-      kruskal.test(DLK1 ~ Dx3, data = df_dx)$p.value, error = function(e) NA_real_)
-    safe_print(ggplot(df_dx, aes(x = Dx3, y = DLK1, fill = Dx3)) +
-                 geom_violin(alpha = 0.4) +
-                 geom_jitter(width = 0.12, size = 1.8, alpha = 0.7) +
-                 theme_minimal() + theme(legend.position = "none") +
-                 labs(title = paste0("DLK1 by diagnosis (Kruskal p=",
-                                     signif(kw_dx, 2), ")"),
-                      x = "", y = "DLK1 (z-score)"))
-  }
-  
-  # (d) Uniformity / ubiquity readout: CV on the LOG2 (tumor) scale + rank vs
-  # other detected Notch ligands. CV on z-scores is meaningless, so use log2.
-  # The manuscript reports DLK1 mean 17.2 log2, CV 8.4% - this regenerates it.
-  notch_ligands <- intersect(c("DLK1","DLL1","DLL3","DLL4","JAG1","JAG2"),
-                             dlk1_detected)
-  lig_sel <- pick_best_row_per_symbol(notch_ligands, expr_log2_t, protein_annot_filt)
-  if (length(lig_sel) >= 1) {
-    lig_stats <- lapply(names(lig_sel), function(sym) {
-      v <- as.numeric(expr_log2_t[lig_sel[sym], ])
-      tibble::tibble(
-        Gene       = sym,
-        mean_log2  = mean(v, na.rm = TRUE),
-        sd_log2    = sd(v,   na.rm = TRUE),
-        CV_pct     = 100 * sd(v, na.rm = TRUE) / mean(v, na.rm = TRUE),
-        pct_detected = 100 * mean(is.finite(v)))
-    }) %>% dplyr::bind_rows() %>% dplyr::arrange(dplyr::desc(mean_log2))
-    write.csv(lig_stats, file.path(SEC11_DIR, "11.2_notch_ligand_abundance_stats.csv"),
-              row.names = FALSE)
-    message("  Notch-ligand abundance ranking (mean log2, tumor):")
-    safe_print(lig_stats)
-    dlk1_stat <- lig_stats %>% dplyr::filter(Gene == "DLK1")
-    if (nrow(dlk1_stat) == 1)
-      message("  >>> DLK1: mean ", round(dlk1_stat$mean_log2, 1),
-              " log2, CV ", round(dlk1_stat$CV_pct, 1),
-              "% (manuscript reports 17.2 / 8.4%).")
-    
-    safe_print(ggplot(lig_stats, aes(x = reorder(Gene, mean_log2), y = mean_log2)) +
-                 geom_col(fill = "grey60") +
-                 geom_errorbar(aes(ymin = mean_log2 - sd_log2, ymax = mean_log2 + sd_log2),
-                               width = 0.3) +
-                 coord_flip() + theme_minimal() +
-                 labs(title = "Notch-ligand abundance in pACT (mean +/- SD, log2)",
-                      subtitle = "Tests 'DLK1 uniform & high' (manuscript Fig.1a)",
-                      x = "", y = "Mean abundance (log2)"))
-  }
-} else {
-  message("  Skip 11.2 plots: DLK1 not detected.")
-}
-# ============================================================================
-# ---- 11.3  DLK1 vs the Notch / ABCB1 / SYP axis (predicted vs observed) ----
-# ============================================================================
-# CONSOLIDATES the former 11.2 (panel correlation heatmap) and 11.10 (adult
-# predicted-vs-observed table) into a single coherent block, since both
-# interrogate the same adult-derived directional model. Two outputs:
-#   (a) full panel x panel Pearson correlation matrix (within tumor), and
-#   (b) a DLK1-focused table annotating each partner with the adult-predicted
-#       sign, the observed sign, concordance, and the 11.1 detection verdict.
-# The headline manuscript result lives here: the adult DLK1->ABCB1(+) and
-# DLK1-|NOTCH1 relationships are NOT reproduced in the bulk pediatric proteome.
-
-message("\n---- 11.3  DLK1 vs Notch / ABCB1 / SYP axis ----")
-
-axis_cor <- NULL
-if (length(dlk1_detected) >= 2) {
-  # Build a detected-gene x tumor matrix of z-scores.
-  panel_mat <- do.call(rbind, lapply(dlk1_detected, function(s)
-    dlk1_vec_of(s, dlk1_mat_tum)))
-  rownames(panel_mat) <- dlk1_detected
-  
-  # Keep genes with >=3 finite tumor values for a meaningful correlation.
-  keep <- rowSums(is.finite(panel_mat)) >= 3
-  panel_mat <- panel_mat[keep, , drop = FALSE]
-  
-  if (nrow(panel_mat) >= 2) {
-    axis_cor <- cor(t(panel_mat), use = "pairwise.complete.obs", method = "pearson")
-    
-    # (a) Heatmap of the full panel correlation structure.
-    if (requireNamespace("pheatmap", quietly = TRUE)) {
-      pheatmap::pheatmap(
-        axis_cor, breaks = seq(-1, 1, length.out = 101),
-        color = colorRampPalette(c("#2166AC", "white", "#B2182B"))(100),
-        display_numbers = TRUE, number_format = "%.2f", fontsize_number = 7,
-        main = "DLK1 / Notch / ABCB1 / SYP panel co-abundance (tumor, Pearson)",)
-      pheatmap::pheatmap(
-        axis_cor, breaks = seq(-1, 1, length.out = 101),
-        color = colorRampPalette(c("#2166AC", "white", "#B2182B"))(100),
-        display_numbers = TRUE, number_format = "%.2f", fontsize_number = 7,
-        main = "DLK1 / Notch / ABCB1 / SYP panel co-abundance (tumor, Pearson)")
-    }
-    write.csv(axis_cor, file.path(SEC11_DIR, "11.3_panel_correlation_matrix.csv"))
-    
-    # (b) DLK1-focused predicted-vs-observed table.
-    if (DLK1_OK && "DLK1" %in% rownames(axis_cor)) {
-      dlk1_v <- dlk1_vec_of("DLK1", dlk1_mat_tum)
-      partners <- setdiff(rownames(panel_mat), "DLK1")
-      axis_tbl <- lapply(partners, function(p) {
-        pv <- panel_mat[p, ]
-        ok <- is.finite(dlk1_v) & is.finite(pv)
-        if (sum(ok) < 3) return(NULL)
-        ct <- suppressWarnings(cor.test(dlk1_v[ok], pv[ok], method = "pearson"))
-        pred <- if (p %in% names(DLK1_PRED_SIGN)) DLK1_PRED_SIGN[[p]] else NA_real_
-        r_val <- as.numeric(ct$estimate)[1]
-        obs_sign <- sign(r_val)
-        dq_partner <- if (!is.null(dq_tbl) && p %in% dq_tbl$Gene)
-          dq_tbl$pct_complete[dq_tbl$Gene == p][1] else NA_real_
-        tibble::tibble(
-          Partner       = p,
-          n_pairs       = sum(ok),
-          r             = r_val,
-          p_value       = ct$p.value,
-          predicted_sign = pred,
-          observed_sign  = obs_sign,
-          concordant     = ifelse(is.na(pred), NA, pred == obs_sign),
-          pct_detected   = dq_partner)
-      }) %>% dplyr::bind_rows()
-      
-      if (nrow(axis_tbl) > 0) {
-        axis_tbl <- axis_tbl %>% dplyr::arrange(dplyr::desc(abs(r)))
-        axis_tbl$p_adj <- p.adjust(axis_tbl$p_value, method = "BH")
-        write.csv(axis_tbl, file.path(SEC11_DIR, "11.3_DLK1_axis_predicted_vs_observed.csv"),
-                  row.names = FALSE)
-        message("  DLK1 vs axis partners (adult-predicted vs observed):")
-        safe_print(as.data.frame(axis_tbl %>% dplyr::mutate(dplyr::across(
-          c(r, p_value, p_adj), ~ signif(.x, 3)))), row.names = FALSE)
-        
-        # Headline ABCB1 / NOTCH1 verdicts.
-        for (g in c("ABCB1", "NOTCH1", "SYP")) {
-          rr <- axis_tbl %>% dplyr::filter(Partner == g)
-          if (nrow(rr) == 1) {
-            conc <- ifelse(isTRUE(rr$concordant), "CONCORDANT with adult model",
-                           "DISCORDANT with adult model")
-            message("  >>> DLK1-", g, ": r=", signif(rr$r, 2),
-                    " (p=", signif(rr$p_value, 2), "), ", conc,
-                    if (!is.na(rr$pct_detected))
-                      paste0("; ", g, " detected in ", round(rr$pct_detected), "% tumors")
-                    else "")
-          }
-        }
-        
-        # Concordance bar: observed r colored by concordance with prediction.
-        plt <- axis_tbl %>% dplyr::filter(!is.na(predicted_sign))
-        if (nrow(plt) > 0) {
-          safe_print(ggplot(plt, aes(x = reorder(Partner, r), y = r,
-                                     fill = concordant)) +
-                       geom_col() + coord_flip() +
-                       geom_hline(yintercept = 0, color = "grey40") +
-                       scale_fill_manual(values = c(`TRUE` = "darkgreen", `FALSE` = "firebrick"),
-                                         na.value = "grey70",
-                                         labels = c(`TRUE` = "Concordant", `FALSE` = "Discordant")) +
-                       theme_minimal() +
-                       labs(title = "DLK1 co-abundance vs adult-predicted direction",
-                            subtitle = "Green = matches Sun/Mariniello sign; red = opposite",
-                            x = "", y = "Observed Pearson r with DLK1", fill = ""))
-        }
-      } else message("  11.3b: no partner had >=3 paired finite values.")
-    } else message("  Skip 11.3b: DLK1 not in correlation matrix.")
-  } else message("  Skip 11.3: <2 panel genes with enough finite values.")
-} else message("  Skip 11.3: <2 panel genes detected.")
-
-
-# ============================================================================
-# ---- 11.4  DLK1 x ABCB1 chemoresistance quadrant (bulk proxy) ----
-# ============================================================================
-# Adult model: DLK1-hi/ABCB1-hi = resistance-prone; DLK1-hi/ABCB1-lo = ADC-
-# favorable. In bulk proteome we can only build a PROXY by median-splitting
-# both proteins. This is explicitly "consistent with / not contradicted by"
-# rather than a single-cell test. The survival half of this is in 11.12;
-# here we just establish the quadrants and their composition.
-
-message("\n---- 11.4  DLK1 x ABCB1 quadrant (bulk proxy) ----")
-
-quad_df <- NULL
-if (DLK1_OK && !is.na(dlk1_sel["ABCB1"])) {
-  dlk1_v  <- dlk1_vec_of("DLK1",  dlk1_mat_tum)
-  abcb1_v <- dlk1_vec_of("ABCB1", dlk1_mat_tum)
-  ok <- is.finite(dlk1_v) & is.finite(abcb1_v)
-  if (sum(ok) >= 6) {
-    dlk1_v <- dlk1_v[ok]; abcb1_v <- abcb1_v[ok]
-    quad_df <- tibble::tibble(
-      Sample = names(dlk1_v),
-      DLK1   = dlk1_v,
-      ABCB1  = abcb1_v,
-      DLK1_grp  = ifelse(dlk1_v  >= median(dlk1_v),  "DLK1-hi",  "DLK1-lo"),
-      ABCB1_grp = ifelse(abcb1_v >= median(abcb1_v), "ABCB1-hi", "ABCB1-lo")) %>%
-      dplyr::mutate(Quadrant = paste(DLK1_grp, ABCB1_grp, sep = " / "))
-    
-    tab <- table(quad_df$DLK1_grp, quad_df$ABCB1_grp)
-    message("  Quadrant composition (n tumors with both proteins detected = ",
-            nrow(quad_df), "):")
-    safe_print(tab)
-    write.csv(quad_df, file.path(SEC11_DIR, "11.4_DLK1_ABCB1_quadrants.csv"),
-              row.names = FALSE)
-    
-    safe_print(ggplot(quad_df, aes(x = DLK1, y = ABCB1, color = Quadrant)) +
-                 geom_vline(xintercept = median(quad_df$DLK1), linetype = "dashed",
-                            color = "grey50") +
-                 geom_hline(yintercept = median(quad_df$ABCB1), linetype = "dashed",
-                            color = "grey50") +
-                 geom_point(size = 3, alpha = 0.8) +
-                 theme_minimal() +
-                 labs(title = "DLK1 x ABCB1 quadrants (bulk proteome proxy)",
-                      subtitle = paste0("Dashed = medians; resistance-prone = ",
-                                        "DLK1-hi/ABCB1-hi (upper right)"),
-                      x = "DLK1 (z-score)", y = "ABCB1 (z-score)"))
-  } else {
-    message("  Skip 11.4: only ", sum(ok),
-            " tumors have BOTH DLK1 and ABCB1 detected (need >=6). ",
-            "This itself supports the manuscript point that ABCB1 is ",
-            "incompletely quantified by MS.")
-  }
-} else {
-  message("  Skip 11.4: DLK1 and/or ABCB1 not detected (see 11.1 verdict).")
-}
-# ============================================================================
-# ===========  PART C — CO-REGULATORY PROGRAM & SIGNATURES  =================
-# ============================================================================
-
-# ============================================================================
-# ---- 11.5  Genome-wide DLK1 co-abundance ranking + GO ORA ----
-# ============================================================================
-# (Was 11.7.) Correlate DLK1 against EVERY quantified protein within tumors,
-# rank, and run GO over-representation on the top positive correlates. This is
-# the unbiased discovery that surfaces GPI-anchor biosynthesis, ER protein-
-# targeting / secretory machinery, and steroidogenesis - and it ANCHORS the
-# network (11.6) and the focused GPI/ER (11.7) and steroid (11.8) blocks that
-# follow. Producing it before the network keeps the narrative discovery->
-# structure->module.
-
-message("\n---- 11.5  Genome-wide DLK1 co-abundance + GO ----")
-
-dlk1_coabund <- NULL
-coabund_top_pos <- character(0)
-if (DLK1_OK) {
-  dlk1_v <- dlk1_vec_of("DLK1", dlk1_mat_tum)
-  ok_s <- is.finite(dlk1_v)
-  if (sum(ok_s) >= 6) {
-    M <- dlk1_mat_tum[, ok_s, drop = FALSE]
-    dv <- dlk1_v[ok_s]
-    # Drop the DLK1 row(s) and near-constant rows.
-    dlk1_pid <- dlk1_sel["DLK1"]
-    rs <- apply(M, 1, sd, na.rm = TRUE)
-    keep_rows <- which(is.finite(rs) & rs > 0 & rownames(M) != dlk1_pid)
-    M <- M[keep_rows, , drop = FALSE]
-    
-    # Vectorised Pearson r of each protein vs DLK1.
-    r_vec <- suppressWarnings(as.numeric(cor(t(M), dv, use = "pairwise.complete.obs")))
-    n_eff <- rowSums(is.finite(M) & matrix(is.finite(dv), nrow(M), length(dv), byrow = TRUE))
-    # Two-sided p from t-stat.
-    tstat <- suppressWarnings(r_vec * sqrt((n_eff - 2) / (1 - r_vec^2)))
-    pval  <- suppressWarnings(2 * pt(-abs(tstat), df = n_eff - 2))
-    
-    dlk1_coabund <- tibble::tibble(
-      ProteinID = rownames(M),
-      r = r_vec, n = n_eff, p_value = pval) %>%
-      dplyr::filter(is.finite(r), n >= 6) %>%
-      dplyr::mutate(p_adj = p.adjust(p_value, method = "BH")) %>%
-      dplyr::left_join(
-        protein_annot_filt %>%
-          dplyr::transmute(ProteinID = .data[[PID_COL]], Gene = .data[[SYM_COL]]) %>%
-          dplyr::distinct(),
-        by = "ProteinID") %>%
-      dplyr::arrange(dplyr::desc(r))
-    
-    write.csv(dlk1_coabund, file.path(SEC11_DIR, "11.5_DLK1_genomewide_coabundance.csv"),
-              row.names = FALSE)
-    message("  Quantified DLK1 co-abundance for ", nrow(dlk1_coabund), " proteins.")
-    message("  Top 15 positive correlates:")
-    safe_print(as.data.frame(head(dlk1_coabund %>%
-                                    dplyr::select(Gene, r, p_value, p_adj), 15)), row.names = FALSE)
-    
-    # GO ORA on top positive correlates (existing helper run_enrichGO()).
-    coabund_top_pos <- dlk1_coabund %>%
-      dplyr::filter(r > 0, p_value < 0.05, !is.na(Gene)) %>%
-      dplyr::slice_head(n = 150) %>% dplyr::pull(Gene) %>% unique()
-    message("  Top positive correlate set for ORA: ", length(coabund_top_pos), " genes.")
-    
-    if (length(coabund_top_pos) >= 10 && exists("run_enrichGO")) {
-      universe_genes <- unique(protein_annot_filt[[SYM_COL]][
-        protein_annot_filt[[PID_COL]] %in% rownames(dlk1_mat_tum)])
-      ego <- tryCatch(
-        run_enrichGO(coabund_top_pos, universe = universe_genes, ont = "BP"),
-        error = function(e) { message("  GO ORA failed: ", conditionMessage(e)); NULL })
-      if (!is.null(ego) && nrow(as.data.frame(ego)) > 0) {
-        ego_df <- as.data.frame(ego)
-        write.csv(ego_df, file.path(SEC11_DIR, "11.5_DLK1_coabundance_GO_BP.csv"),
-                  row.names = FALSE)
-        message("  Top GO-BP terms among DLK1-positive correlates:")
-        safe_print(utils::head(ego_df[, c("ID", "Description", "p.adjust", "Count")], 12))
-        if (requireNamespace("enrichplot", quietly = TRUE)) {
-          safe_print(enrichplot::barplot(ego, showCategory = 15) +
-                       ggtitle("GO-BP enrichment: DLK1-positive co-abundance"))
-        }
-      } else message("  No significant GO-BP terms.")
-    }
-  } else message("  Skip 11.5: <6 tumors with DLK1 detected.")
-} else message("  Skip 11.5: DLK1 not detected.")
-
-
-# ============================================================================
-# ---- 11.6  DLK1 co-abundance NETWORK (modules, communities, hubs) ----
-# ============================================================================
-# NEW. Directly answers "which interacting proteins matter in the co-
-# regulatory network." Two complementary constructions on the SAME seed set
-# (DLK1 + its strongest co-abundance partners from 11.5):
-#   11.6a  SOFT-THRESHOLD (WGCNA-style): scale-free soft power -> TOM -> module
-#          assignment; report the module CONTAINING DLK1 and its intramodular
-#          hubs (kME). Base-R fallback (hclust on 1-|cor|) if WGCNA absent.
-#   11.6b  HARD-THRESHOLD graph: |r| >= threshold edges -> igraph -> Louvain
-#          communities; report DLK1's community, plus degree/betweenness hubs.
-# Both annotate GPI-anchor / ER-secretory / steroidogenic membership so the
-# functional reading carries straight into 11.7-11.8.
-
-message("\n---- 11.6  DLK1 co-abundance network ----")
-
-dlk1_module_genes <- character(0)   # exported for 11.13
-dlk1_community_genes <- character(0)
-
-if (DLK1_OK && !is.null(dlk1_coabund) && nrow(dlk1_coabund) >= 30) {
-  # ---- Seed set: DLK1 + top |r| partners (cap for tractability) -----------
-  N_SEED <- 120
-  seed_tbl <- dlk1_coabund %>%
-    dplyr::filter(!is.na(Gene)) %>%
-    dplyr::mutate(absr = abs(r)) %>%
-    dplyr::arrange(dplyr::desc(absr)) %>%
-    dplyr::slice_head(n = N_SEED)
-  seed_pids <- unique(c(dlk1_sel["DLK1"], seed_tbl$ProteinID))
-  seed_pids <- seed_pids[seed_pids %in% rownames(dlk1_mat_tum)]
-  
-  Mseed <- dlk1_mat_tum[seed_pids, , drop = FALSE]
-  # Label rows by gene symbol (fall back to ProteinID).
-  sym_map <- protein_annot_filt %>%
-    dplyr::transmute(ProteinID = .data[[PID_COL]], Symbol = .data[[SYM_COL]]) %>%
-    dplyr::distinct()
-  row_syms <- sym_map$Symbol[match(rownames(Mseed), sym_map$ProteinID)]
-  row_syms[is.na(row_syms)] <- rownames(Mseed)[is.na(row_syms)]
-  rownames(Mseed) <- make.unique(row_syms)
-  cor_seed <- cor(t(Mseed), use = "pairwise.complete.obs")
-  
-  # Functional tag for annotation (used by both sub-blocks).
-  GPI_ER_GENES <- c("PIGK","GPAA1","PIGS","PIGT","PIGU","DDOST","RPN1","RPN2",
-                    "SEC61A1","SEC61B","SEC61G","TRAM1","TRAM2","SSR1","SSR4",
-                    "SRP9","SRP14","SRP54","SPCS1","SPCS2","SPCS3")
-  steroid_tag <- if (exists("STEROID_GENES")) STEROID_GENES else character(0)
-  tag_fun <- function(g) {
-    if (g %in% GPI_ER_GENES) "GPI/ER" else
-      if (g %in% steroid_tag) "Steroid" else
-        if (g == "DLK1") "DLK1" else "other"
-  }
-  
-  # ======================= 11.6a  SOFT-THRESHOLD =========================
-  message("\n  -- 11.6a  Soft-threshold (WGCNA-style) modules --")
-  soft_done <- FALSE
-  if (WGCNA_OK) {
-    datExpr <- t(Mseed)                      # samples x proteins
-    # WGCNA prefers no missing; impute residual NAs by column mean for the
-    # network step only (does not touch upstream objects).
-    if (anyNA(datExpr)) {
-      cm <- colMeans(datExpr, na.rm = TRUE)
-      idx <- which(is.na(datExpr), arr.ind = TRUE)
-      datExpr[idx] <- cm[idx[, 2]]
-    }
-    powers <- 1:20
-    sft <- tryCatch(
-      WGCNA::pickSoftThreshold(datExpr, powerVector = powers, verbose = 0,
-                               networkType = "signed"),
-      error = function(e) NULL)
-    if (!is.null(sft)) {
-      sp <- sft$powerEstimate
-      if (is.na(sp)) sp <- 6L            # WGCNA default fallback
-      message("    Chosen soft power: ", sp)
-      net <- tryCatch(
-        WGCNA::blockwiseModules(
-          datExpr, power = sp, networkType = "signed",
-          TOMType = "signed", minModuleSize = 8,
-          mergeCutHeight = 0.25, numericLabels = TRUE,
-          pamRespectsDendro = FALSE, verbose = 0,
-          maxBlockSize = ncol(datExpr)),
-        error = function(e) { message("    blockwiseModules failed: ",
-                                      conditionMessage(e)); NULL })
-      if (!is.null(net)) {
-        mods <- net$colors
-        names(mods) <- colnames(datExpr)
-        dlk1_mod <- mods[["DLK1"]]
-        message("    DLK1 assigned to module ", dlk1_mod, " (0 = unassigned/grey).")
-        in_mod <- names(mods)[mods == dlk1_mod]
-        dlk1_module_genes <- setdiff(in_mod, "DLK1")
-        
-        # Intramodular connectivity (kME) to rank hubs within DLK1's module.
-        MEs <- WGCNA::moduleEigengenes(datExpr, colors = mods)$eigengenes
-        me_col <- paste0("ME", dlk1_mod)
-        if (me_col %in% colnames(MEs)) {
-          kME <- suppressWarnings(
-            as.numeric(cor(datExpr[, in_mod, drop = FALSE], MEs[[me_col]],
-                           use = "pairwise.complete.obs")))
-          hub_tbl <- tibble::tibble(
-            Gene = in_mod, kME = kME,
-            tag  = vapply(in_mod, tag_fun, character(1))) %>%
-            dplyr::arrange(dplyr::desc(kME))
-          write.csv(hub_tbl, file.path(SEC11_DIR,
-                                       "11.6a_DLK1_module_hubs_kME.csv"), row.names = FALSE)
-          message("    DLK1 module size: ", length(in_mod),
-                  " proteins. Top intramodular hubs (kME):")
-          safe_print(as.data.frame(head(hub_tbl, 15)), row.names = FALSE)
-          message("    Functional composition of DLK1 module:")
-          safe_print(table(hub_tbl$tag))
-        }
-        soft_done <- TRUE
-      }
-    }
-  }
-  if (!soft_done) {
-    # ---- Base-R fallback: hierarchical clustering on 1 - |cor| -----------
-    message("    (Fallback) hierarchical clustering on 1-|cor| distance.")
-    dmat <- as.dist(1 - abs(cor_seed))
-    hc <- hclust(dmat, method = "average")
-    # Cut to a moderate number of clusters; locate DLK1's cluster.
-    k_use <- max(2, min(8, floor(nrow(Mseed) / 12)))
-    cl <- cutree(hc, k = k_use)
-    dlk1_cl <- cl[["DLK1"]]
-    dlk1_module_genes <- setdiff(names(cl)[cl == dlk1_cl], "DLK1")
-    message("    DLK1 fallback-cluster size: ",
-            length(dlk1_module_genes) + 1, " (k=", k_use, ").")
-    fb_tbl <- tibble::tibble(
-      Gene = names(cl)[cl == dlk1_cl],
-      tag  = vapply(names(cl)[cl == dlk1_cl], tag_fun, character(1)),
-      r_with_DLK1 = cor_seed["DLK1", names(cl)[cl == dlk1_cl]]) %>%
-      dplyr::arrange(dplyr::desc(r_with_DLK1))
-    write.csv(fb_tbl, file.path(SEC11_DIR,
-                                "11.6a_DLK1_module_fallback.csv"), row.names = FALSE)
-    safe_print(as.data.frame(head(fb_tbl, 15)), row.names = FALSE)
-    message("    Functional composition of DLK1 fallback cluster:")
-    safe_print(table(fb_tbl$tag))
-  }
-  
-  # ======================= 11.6b  HARD-THRESHOLD + LOUVAIN ===============
-  message("\n  -- 11.6b  Hard-threshold graph + Louvain communities --")
-  if (IGRAPH_OK) {
-    R_THRESH <- 0.5
-    A <- abs(cor_seed) >= R_THRESH
-    diag(A) <- FALSE
-    if (sum(A) >= 2) {
-      g <- igraph::graph_from_adjacency_matrix(A, mode = "undirected")
-      # Carry signed r as an edge attribute for later inspection.
-      el <- igraph::as_edgelist(g)
-      igraph::E(g)$r <- cor_seed[cbind(el[, 1], el[, 2])]
-      # Drop isolated nodes for community detection clarity.
-      g <- igraph::delete_vertices(g, igraph::degree(g) == 0)
-      
-      if ("DLK1" %in% igraph::V(g)$name && igraph::vcount(g) >= 3) {
-        comm <- igraph::cluster_louvain(g, weights = abs(igraph::E(g)$r))
-        memb <- igraph::membership(comm)
-        dlk1_comm <- memb[["DLK1"]]
-        dlk1_community_genes <- setdiff(
-          names(memb)[memb == dlk1_comm], "DLK1")
-        message("    Graph: ", igraph::vcount(g), " nodes, ",
-                igraph::ecount(g), " edges (|r|>=", R_THRESH, "); ",
-                length(unique(memb)), " Louvain communities.")
-        message("    DLK1 community size: ",
-                length(dlk1_community_genes) + 1, ".")
-        
-        # Hub metrics across the whole graph.
-        hub_g <- tibble::tibble(
-          Gene        = igraph::V(g)$name,
-          degree      = igraph::degree(g),
-          betweenness = igraph::betweenness(g, weights = 1 - abs(igraph::E(g)$r)),
-          community   = as.integer(memb),
-          tag         = vapply(igraph::V(g)$name, tag_fun, character(1))) %>%
-          dplyr::arrange(dplyr::desc(degree), dplyr::desc(betweenness))
-        write.csv(hub_g, file.path(SEC11_DIR,
-                                   "11.6b_DLK1_network_hubs_louvain.csv"), row.names = FALSE)
-        message("    Top hub proteins (degree, then betweenness):")
-        safe_print(as.data.frame(head(hub_g, 15)), row.names = FALSE)
-        message("    DLK1's own community members (functional tags):")
-        comm_tbl <- hub_g %>% dplyr::filter(community == dlk1_comm)
-        safe_print(table(comm_tbl$tag))
-        
-        # Plot the graph, colored by community, DLK1 highlighted.
-        set.seed(1)
-        lay <- igraph::layout_with_fr(g)
-        vcol <- as.integer(memb)
-        vsz  <- 4 + 8 * (igraph::degree(g) / max(igraph::degree(g)))
-        vfr  <- ifelse(igraph::V(g)$name == "DLK1", "black", NA)
-        op <- par(no.readonly = TRUE)
-        plot(g, layout = lay,
-             vertex.size = vsz, vertex.color = vcol,
-             vertex.frame.color = vfr,
-             vertex.label = ifelse(
-               igraph::degree(g) >= quantile(igraph::degree(g), 0.8) |
-                 igraph::V(g)$name == "DLK1", igraph::V(g)$name, NA),
-             vertex.label.cex = 0.6, vertex.label.color = "black",
-             edge.width = 1 + 2 * abs(igraph::E(g)$r),
-             main = paste0("DLK1 co-abundance network (|r|>=", R_THRESH,
-                           ", Louvain communities)"))
-        par(op)
-      } else message("    Skip 11.6b plot: DLK1 isolated at this threshold.")
-    } else message("    Skip 11.6b: no edges at |r|>=", R_THRESH, ".")
-  } else message("    Skip 11.6b: igraph not available.")
-  
-  # ---- Consensus note: overlap of soft module and hard community ----------
-  if (length(dlk1_module_genes) > 0 && length(dlk1_community_genes) > 0) {
-    ov <- intersect(dlk1_module_genes, dlk1_community_genes)
-    message("\n  Consensus DLK1 neighbourhood (in BOTH soft module and ",
-            "hard community): ", length(ov), " proteins.")
-    if (length(ov) > 0) message("    ", paste(head(ov, 30), collapse = ", "))
-    writeLines(ov, file.path(SEC11_DIR, "11.6_DLK1_consensus_neighbourhood.txt"))
-  }
-} else {
-  message("  Skip 11.6: need DLK1 detected and >=30 co-abundance rows (11.5).")
-}
-# ============================================================================
-# ---- 11.7  GPI-anchor / ER-secretory module (dominant correlate program) ----
-# ============================================================================
-# (Was 11.11.) The genome-wide screen (11.5) and network (11.6) repeatedly
-# surface GPI-anchor transamidase (PIGK, GPAA1, PIGS, PIGT, PIGU), the OST
-# complex (DDOST, RPN1/2), and the Sec61 translocon / SRP machinery. DLK1 is
-# itself a single-pass ER-routed membrane protein, so this is biologically
-# coherent. Score this module and correlate with DLK1.
-
-message("\n---- 11.7  GPI-anchor / ER-secretory module ----")
-
-if (DLK1_OK) {
-  GPI_CORE <- c("PIGK","GPAA1","PIGS","PIGT","PIGU")            # transamidase
-  GPI_ER   <- c("DDOST","RPN1","RPN2","SEC61A1","SEC61B","SEC61G",
-                "TRAM1","TRAM2","SSR1","SSR4","SPCS1","SPCS2","SPCS3",
-                "SRP9","SRP14","SRP54")
-  gpi_set <- intersect(c(GPI_CORE, GPI_ER),
-                       protein_annot_filt[[SYM_COL]])
-  gpi_sel <- pick_best_row_per_symbol(gpi_set, dlk1_mat_tum, protein_annot_filt)
-  gpi_sel <- gpi_sel[!is.na(gpi_sel)]
-  message("  GPI/ER members detected: ", length(gpi_sel), "/", length(gpi_set))
-  
-  if (length(gpi_sel) >= 3) {
-    # Module score = mean z across detected members (already z-scored matrix).
-    gpi_mat <- dlk1_mat_tum[gpi_sel, , drop = FALSE]
-    gpi_score <- colMeans(gpi_mat, na.rm = TRUE)
-    dlk1_v <- dlk1_vec_of("DLK1", dlk1_mat_tum)
-    ok <- is.finite(dlk1_v) & is.finite(gpi_score)
-    if (sum(ok) >= 6) {
-      ct <- suppressWarnings(cor.test(dlk1_v[ok], gpi_score[ok]))
-      message("  >>> DLK1 vs GPI/ER module score: r=", signif(ct$estimate, 2),
-              " (p=", signif(ct$p.value, 2), ", n=", sum(ok), ").")
-      gp <- tibble::tibble(DLK1 = dlk1_v[ok], GPI_ER = gpi_score[ok])
-      safe_print(ggplot(gp, aes(DLK1, GPI_ER)) +
-                   geom_point(size = 2.5, alpha = 0.75) +
-                   geom_smooth(method = "lm", se = TRUE, color = "firebrick") +
-                   theme_minimal() +
-                   labs(title = paste0("DLK1 vs GPI-anchor / ER-secretory module (r=",
-                                       signif(ct$estimate, 2), ", p=",
-                                       signif(ct$p.value, 2), ")"),
-                        x = "DLK1 (z)", y = "GPI/ER module score (mean z)"))
-      
-      # Per-member correlations for the supplement. Look each member up by its
-      # ProteinID in gpi_sel (same source the module score uses); dlk1_vec_of()
-      # only resolves the DLK1 PANEL genes, so it must NOT be used here.
-      member_tbl <- lapply(names(gpi_sel), function(s) {
-        pid <- gpi_sel[[s]]
-        if (is.na(pid) || !(pid %in% rownames(dlk1_mat_tum))) return(NULL)
-        v <- as.numeric(dlk1_mat_tum[pid, ])           # single row -> vector
-        o <- is.finite(dlk1_v) & is.finite(v)
-        if (sum(o) < 6) return(NULL)
-        cc <- suppressWarnings(cor.test(dlk1_v[o], v[o]))
-        tibble::tibble(Gene = s, r = as.numeric(cc$estimate)[1],
-                       p_value = cc$p.value, n = sum(o))
-      }) %>% dplyr::bind_rows()
-      if (nrow(member_tbl) > 0) {
-        member_tbl <- member_tbl %>% dplyr::arrange(dplyr::desc(r))
-        member_tbl$p_adj <- p.adjust(member_tbl$p_value, method = "BH")
-        write.csv(member_tbl, file.path(SEC11_DIR,
-                                        "11.7_GPI_ER_member_correlations.csv"), row.names = FALSE)
-        safe_print(as.data.frame(member_tbl), row.names = FALSE)
-      } else message("  11.7: no GPI/ER member had >=6 paired values.")
-    } else message("  Skip 11.7 corr: <6 tumors with both DLK1 and module.")
-  } else message("  Skip 11.7: <3 GPI/ER members detected.")
-} else message("  Skip 11.7: DLK1 not detected.")
-
-
-# ============================================================================
-# ---- 11.8  DLK1 vs steroidogenic load + individual enzymes ----
-# ============================================================================
-# CONSOLIDATES the former 11.4 (aggregate steroidogenic-load correlation) and
-# 11.12 (per-enzyme breakdown) into one block: first the module-level test
-# (does DLK1 track steroidogenic output, per Mariniello?), then the enzyme-by-
-# enzyme detail. Uses the existing STEROID_MODULES / STEROID_GENES objects.
-
-message("\n---- 11.8  DLK1 vs steroidogenic program ----")
-
-if (DLK1_OK && exists("STEROID_GENES")) {
-  dlk1_v <- dlk1_vec_of("DLK1", dlk1_mat_tum)
-  
-  # (a) Aggregate steroidogenic load = mean z across detected steroid enzymes.
-  ster_set <- intersect(STEROID_GENES, protein_annot_filt[[SYM_COL]])
-  ster_sel <- pick_best_row_per_symbol(ster_set, dlk1_mat_tum, protein_annot_filt)
-  ster_sel <- ster_sel[!is.na(ster_sel)]
-  message("  Steroidogenic enzymes detected: ", length(ster_sel),
-          "/", length(ster_set))
-  
-  if (length(ster_sel) >= 3) {
-    ster_mat <- dlk1_mat_tum[ster_sel, , drop = FALSE]
-    ster_load <- colMeans(ster_mat, na.rm = TRUE)
-    ok <- is.finite(dlk1_v) & is.finite(ster_load)
-    if (sum(ok) >= 6) {
-      ct <- suppressWarnings(cor.test(dlk1_v[ok], ster_load[ok]))
-      message("  >>> DLK1 vs aggregate steroidogenic load: r=",
-              signif(ct$estimate, 2), " (p=", signif(ct$p.value, 2),
-              ", n=", sum(ok), "). Mariniello predicts positive.")
-      sp <- tibble::tibble(DLK1 = dlk1_v[ok], Steroid = ster_load[ok])
-      safe_print(ggplot(sp, aes(DLK1, Steroid)) +
-                   geom_point(size = 2.5, alpha = 0.75) +
-                   geom_smooth(method = "lm", se = TRUE, color = "darkorange3") +
-                   theme_minimal() +
-                   labs(title = paste0("DLK1 vs steroidogenic load (r=",
-                                       signif(ct$estimate, 2), ", p=",
-                                       signif(ct$p.value, 2), ")"),
-                        x = "DLK1 (z)", y = "Steroidogenic load (mean z)"))
-    }
-    
-    # (b) Per-enzyme breakdown (former 11.12). Optionally split by module if
-    # STEROID_MODULES (named list) exists. Look each enzyme up by its ProteinID
-    # in ster_sel (same source as the load score); dlk1_vec_of() resolves only
-    # the DLK1 panel and must NOT be used for steroid enzymes.
-    enz_tbl <- lapply(names(ster_sel), function(s) {
-      pid <- ster_sel[[s]]
-      if (is.na(pid) || !(pid %in% rownames(dlk1_mat_tum))) return(NULL)
-      v <- as.numeric(dlk1_mat_tum[pid, ])
-      o <- is.finite(dlk1_v) & is.finite(v)
-      if (sum(o) < 6) return(NULL)
-      cc <- suppressWarnings(cor.test(dlk1_v[o], v[o]))
-      modlab <- NA_character_
-      if (exists("STEROID_MODULES") && is.list(STEROID_MODULES)) {
-        hit <- names(STEROID_MODULES)[vapply(STEROID_MODULES,
-                                             function(gs) s %in% gs, logical(1))]
-        if (length(hit) >= 1) modlab <- hit[1]
-      }
-      tibble::tibble(Enzyme = s, module = modlab,
-                     r = as.numeric(cc$estimate)[1], p_value = cc$p.value, n = sum(o))
-    }) %>% dplyr::bind_rows()
-    if (nrow(enz_tbl) > 0) {
-      enz_tbl <- enz_tbl %>% dplyr::arrange(dplyr::desc(r))
-      enz_tbl$p_adj <- p.adjust(enz_tbl$p_value, method = "BH")
-      write.csv(enz_tbl, file.path(SEC11_DIR,
-                                   "11.8_DLK1_steroid_enzyme_correlations.csv"), row.names = FALSE)
-      message("  Per-enzyme DLK1 correlations:")
-      safe_print(as.data.frame(enz_tbl), row.names = FALSE)
-      safe_print(ggplot(enz_tbl, aes(x = reorder(Enzyme, r), y = r,
-                                     fill = !is.na(module) & p_value < 0.05)) +
-                   geom_col() + coord_flip() +
-                   geom_hline(yintercept = 0, color = "grey40") +
-                   scale_fill_manual(values = c(`TRUE` = "darkorange3", `FALSE` = "grey70"),
-                                     guide = "none") +
-                   theme_minimal() +
-                   labs(title = "DLK1 correlation with individual steroidogenic proteins",
-                        x = "", y = "Pearson r with DLK1"))
-    }
-  } else message("  Skip 11.8: <3 steroid enzymes detected.")
-} else message("  Skip 11.8: DLK1 not detected or STEROID_GENES missing.")
-
-
-# ============================================================================
-# ---- 11.9  DLK1 vs fetal / progenitor identity ----
-# ============================================================================
-# (Was 11.5.) Mariniello frames DLK1 as a stem/progenitor (fetal-zone) marker.
-# Section 10.9 produced `iddf` with a fetal/progenitor identity score per
-# tumor; correlate DLK1 against it (and against IGF2 as a co-marker).
-
-message("\n---- 11.9  DLK1 vs fetal / progenitor identity ----")
-
-if (DLK1_OK && exists("iddf")) {
-  dlk1_v <- dlk1_vec_of("DLK1", dlk1_mat_tum)
-  # Locate a fetal/progenitor identity column in iddf without assuming exact name.
-  fetal_col <- grep("fetal|progenitor|stem", colnames(iddf),
-                    ignore.case = TRUE, value = TRUE)
-  id_join <- iddf %>%
-    dplyr::mutate(.sample_id = if (".sample_id" %in% names(iddf)) .sample_id
-                  else rownames(iddf))
-  if (length(fetal_col) >= 1) {
-    fc <- fetal_col[1]
-    df_id <- tibble::tibble(.sample_id = names(dlk1_v), DLK1 = dlk1_v) %>%
-      dplyr::inner_join(id_join %>% dplyr::select(.sample_id, fetal = !!fc),
-                        by = ".sample_id") %>%
-      dplyr::filter(is.finite(DLK1), is.finite(fetal))
-    if (nrow(df_id) >= 6) {
-      ct <- suppressWarnings(cor.test(df_id$DLK1, df_id$fetal))
-      message("  >>> DLK1 vs fetal/progenitor score ('", fc, "'): r=",
-              signif(ct$estimate, 2), " (p=", signif(ct$p.value, 2),
-              ", n=", nrow(df_id), ").")
-      safe_print(ggplot(df_id, aes(DLK1, fetal)) +
-                   geom_point(size = 2.5, alpha = 0.75) +
-                   geom_smooth(method = "lm", se = TRUE, color = "purple4") +
-                   theme_minimal() +
-                   labs(title = paste0("DLK1 vs fetal/progenitor identity (r=",
-                                       signif(ct$estimate, 2), ")"),
-                        x = "DLK1 (z)", y = paste0("Identity score (", fc, ")")))
-      write.csv(df_id, file.path(SEC11_DIR, "11.9_DLK1_fetal_identity.csv"),
-                row.names = FALSE)
-    } else message("  Skip 11.9: <6 tumors with DLK1 + identity score.")
-  } else message("  Skip 11.9: no fetal/progenitor column found in iddf.")
-} else message("  Skip 11.9: DLK1 not detected or iddf missing.")
-
-
-# ============================================================================
-# ---- 11.10  Cross-omic RNA-vs-protein concordance (matched samples) ----
-# ============================================================================
-# (Was 11.13.) Where bulk RNA and proteome overlap by sample, test whether
-# DLK1 protein tracks DLK1 transcript. Cohorts are NOT fully matched (stated
-# limitation), so this runs only on the intersection and reports n explicitly.
-
-message("\n---- 11.10  DLK1 RNA-vs-protein concordance ----")
-
-rna_obj <- NULL
-for (nm in c("rna_log2_t", "rna_expr_t", "expr_rna_t", "rna_mat_t"))
-  if (is.null(rna_obj) && exists(nm)) rna_obj <- get(nm)
-
-if (DLK1_OK && !is.null(rna_obj)) {
-  # Resolve DLK1 row in the RNA matrix (rownames may be symbols or IDs).
-  rna_rows <- rownames(rna_obj)
-  dlk1_rna_row <- NA_character_
-  if ("DLK1" %in% rna_rows) {
-    dlk1_rna_row <- "DLK1"
-  } else if (exists("rna_annot")) {
-    # rna_annot column naming is independent of the proteome annotation;
-    # resolve a symbol column and a feature-ID column tolerantly.
-    rsym <- intersect(c("Symbol","Gene","gene_symbol","GeneSymbol","gene_name",
-                        "SYMBOL","hgnc_symbol"), colnames(rna_annot))
-    rfid <- intersect(c("FeatureID","feature_id","EnsemblID","ensembl_gene_id",
-                        "gene_id","GeneID","ID","Geneid"), colnames(rna_annot))
-    if (length(rsym) >= 1 && length(rfid) >= 1) {
-      hit <- rna_annot[[rfid[1]]][rna_annot[[rsym[1]]] == "DLK1"]
-      hit <- intersect(hit, rna_rows)
-      if (length(hit) >= 1) dlk1_rna_row <- hit[1]
-    } else {
-      message("  11.10: rna_annot present but symbol/feature columns not ",
-              "recognised (have: ", paste(colnames(rna_annot), collapse = ", "),
-              ") - skipping RNA lookup.")
-    }
-  }
-  if (!is.na(dlk1_rna_row)) {
-    dlk1_prot <- dlk1_vec_of("DLK1", dlk1_mat_tum)
-    dlk1_rna  <- setNames(as.numeric(rna_obj[dlk1_rna_row, ]), colnames(rna_obj))
-    shared <- intersect(names(dlk1_prot)[is.finite(dlk1_prot)],
-                        names(dlk1_rna)[is.finite(dlk1_rna)])
-    message("  Samples with BOTH DLK1 protein and RNA: ", length(shared))
-    if (length(shared) >= 6) {
-      ct <- suppressWarnings(cor.test(dlk1_prot[shared], dlk1_rna[shared],
-                                      method = "spearman"))
-      message("  >>> DLK1 protein vs RNA: rho=", signif(ct$estimate, 2),
-              " (p=", signif(ct$p.value, 2), ", n=", length(shared), ").")
-      cd <- tibble::tibble(Sample = shared,
-                           protein = dlk1_prot[shared], rna = dlk1_rna[shared])
-      safe_print(ggplot(cd, aes(rna, protein)) +
-                   geom_point(size = 2.5, alpha = 0.75) +
-                   geom_smooth(method = "lm", se = TRUE, color = "steelblue4") +
-                   theme_minimal() +
-                   labs(title = paste0("DLK1 RNA vs protein (Spearman rho=",
-                                       signif(ct$estimate, 2), ", n=",
-                                       length(shared), ")"),
-                        x = "DLK1 transcript", y = "DLK1 protein (z)"))
-      write.csv(cd, file.path(SEC11_DIR, "11.10_DLK1_rna_protein.csv"),
-                row.names = FALSE)
-    } else message("  Skip 11.10 corr: <6 matched samples.")
-  } else message("  Skip 11.10: DLK1 not found in RNA matrix.")
-} else {
-  message("  Skip 11.10: DLK1 not detected, or no RNA matrix in environment ",
-          "(expected one of rna_log2_t / rna_expr_t / expr_rna_t / rna_mat_t).")
-}
-# ============================================================================
-# ===========  PART D — PHENOTYPE & CLINICAL  ===============================
-# ============================================================================
-
-# Resolve survival columns ONCE here, since 11.11 and 11.12 both use them and
-# the upstream names vary (e.g. time: "time"/"OS_time"/"os_months"/"fu_time";
-# event: "event"/"status"/"OS_event"/"dead"; id: ".sample_id"/"sample_id"/
-# "ID"/"Sample"). We build `surv_std`, a copy of surv_df with canonical
-# columns .sid/.time/.event, and a flag SURV_OK. NB: bare `time`/`event` in a
-# dplyr::filter() would otherwise resolve to base::time / the missing column
-# and error ("not implemented for type 'closure'"), which is exactly the trap
-# the previous version hit.
-SURV_OK <- FALSE
-surv_std <- NULL
-if (exists("surv_df")) {
-  .pick <- function(df, candidates) {
-    hit <- intersect(candidates, colnames(df))
-    if (length(hit) >= 1) return(hit[1])
-    lc <- tolower(colnames(df))
-    for (cand in candidates) {
-      j <- which(lc == tolower(cand)); if (length(j) >= 1) return(colnames(df)[j[1]])
-    }
-    NA_character_
-  }
-  .time_col  <- .pick(surv_df, c("OS_months_num","OS_days_num","OS_months","OS_days",
-                                 "time","OS_time","os_time","os_months",
-                                 "OS.time","fu_time","followup","follow_up","time_os",
-                                 "survival_time","os","OS"))
-  .event_col <- .pick(surv_df, c("Death_num","Death","event","status","OS_event",
-                                 "os_event","OS.event","dead","death","deceased",
-                                 "os_status","OS_status","vital_status","event_os"))
-  .sid_col   <- .pick(surv_df, c(".sample_id","sample_id","Sample","sample","ID","id",
-                                 "SampleID","sampleID","patient_id","PatientID"))
-  if (is.na(.time_col) || is.na(.event_col)) {
-    message("  NOTE (Part D): could not resolve survival columns in surv_df ",
-            "(have: ", paste(colnames(surv_df), collapse = ", "),
-            "). 11.11/11.12 will skip. Set surv_df with a time and event column ",
-            "to enable them.")
-  } else {
-    surv_std <- surv_df
-    surv_std$.time  <- suppressWarnings(as.numeric(surv_std[[.time_col]]))
-    # Coerce event to 0/1 numeric, tolerating logicals, factors, and text.
-    ev_raw <- surv_std[[.event_col]]
-    surv_std$.event <- if (is.logical(ev_raw)) as.integer(ev_raw) else
-      if (is.numeric(ev_raw)) as.integer(ev_raw) else {
-        ev_chr <- tolower(trimws(as.character(ev_raw)))
-        as.integer(ev_chr %in% c("1","dead","death","deceased","yes","true",
-                                 "event","progressed","relapse"))
-      }
-    surv_std$.sid <- if (!is.na(.sid_col)) as.character(surv_std[[.sid_col]]) else
-      rownames(surv_std)
-    SURV_OK <- TRUE
-    message("  Survival columns resolved: time = '", .time_col, "', event = '",
-            .event_col, "', id = '", ifelse(is.na(.sid_col), "rownames", .sid_col),
-            "' (", sum(is.finite(surv_std$.time) & !is.na(surv_std$.event)),
-            " usable rows, ", sum(surv_std$.event == 1, na.rm = TRUE), " events).")
-  }
-}
-
-# ============================================================================
-# ---- 11.11  DLK1 clinical association (KM median-split + continuous Cox) ----
-# ============================================================================
-# (Was 11.6.) Manuscript result: DLK1 alone is NOT prognostic. Both a median-
-# split KM (log-rank) and a continuous Cox model are reported, expecting NS.
-
-message("\n---- 11.11  DLK1 clinical association ----")
-
-if (DLK1_OK && SURV_OK) {
-  dlk1_v <- dlk1_vec_of("DLK1", dlk1_mat_tum)
-  sv <- surv_std %>%
-    dplyr::mutate(DLK1 = dlk1_v[match(.sid, names(dlk1_v))]) %>%
-    dplyr::filter(is.finite(DLK1), is.finite(.time), !is.na(.event))
-  
-  if (nrow(sv) >= 8 && sum(sv$.event) >= 3) {
-    sv <- sv %>% dplyr::mutate(
-      DLK1_grp = factor(ifelse(DLK1 >= median(DLK1), "DLK1-hi", "DLK1-lo"),
-                        levels = c("DLK1-lo", "DLK1-hi")))
-    # (a) Median-split KM + log-rank.
-    fit_km <- survival::survfit(survival::Surv(.time, .event) ~ DLK1_grp, data = sv)
-    lr <- survival::survdiff(survival::Surv(.time, .event) ~ DLK1_grp, data = sv)
-    p_lr <- 1 - pchisq(lr$chisq, df = length(lr$n) - 1)
-    message("  Median-split KM log-rank p = ", signif(p_lr, 3),
-            " (events = ", sum(sv$.event), ", n = ", nrow(sv), ").")
-    if (requireNamespace("survminer", quietly = TRUE)) {
-      safe_print(survminer::ggsurvplot(fit_km, data = sv, pval = TRUE,
-                                       risk.table = TRUE, palette = c("grey50", "firebrick"),
-                                       title = "OS by DLK1 (median split)")$plot)
-    } else {
-      plot(fit_km, col = c("grey50", "firebrick"), lwd = 2,
-           xlab = "Time", ylab = "OS", main = "OS by DLK1 (median split)")
-      legend("bottomleft", legend = levels(sv$DLK1_grp),
-             col = c("grey50", "firebrick"), lwd = 2, bty = "n")
-    }
-    # (b) Continuous Cox.
-    cox_c <- survival::coxph(survival::Surv(.time, .event) ~ DLK1, data = sv)
-    sc <- summary(cox_c)
-    message("  Continuous Cox: HR=", signif(sc$coef[1, "exp(coef)"], 3),
-            " (95% CI ", signif(sc$conf.int[1, "lower .95"], 3), "-",
-            signif(sc$conf.int[1, "upper .95"], 3),
-            "), p=", signif(sc$coef[1, "Pr(>|z|)"], 3), ".")
-    saveRDS(list(km_p = p_lr, cox = sc),
-            file.path(SEC11_DIR, "11.11_DLK1_survival.rds"))
-  } else message("  Skip 11.11: insufficient events/samples (need n>=8, events>=3).")
-} else message("  Skip 11.11: DLK1 not detected or survival columns unresolved.")
-
-
-# ============================================================================
-# ---- 11.12  OS by DLK1 x ABCB1 quadrant (4-group + focused 2-group) ----
-# ============================================================================
-# (Was 11.6b.) Tests the adult resistance model in survival space. Manuscript:
-# 4-group test is NULL, but the prespecified focused contrast (resistance-prone
-# DLK1-hi/ABCB1-hi vs ADC-favorable DLK1-hi/ABCB1-lo) trends in the adult-
-# predicted direction (HR>1, NS, wide CI, event-limited). Reuses quad_df (11.4).
-
-message("\n---- 11.12  OS by DLK1 x ABCB1 quadrant ----")
-
-if (!is.null(quad_df) && SURV_OK) {
-  qs <- surv_std %>%
-    dplyr::inner_join(quad_df %>% dplyr::select(Sample, Quadrant, DLK1_grp, ABCB1_grp),
-                      by = c(".sid" = "Sample")) %>%
-    dplyr::filter(is.finite(.time), !is.na(.event))
-  
-  if (nrow(qs) >= 8 && sum(qs$.event) >= 3) {
-    qs <- qs %>% dplyr::mutate(Quadrant = factor(Quadrant))
-    # (a) 4-group log-rank.
-    fit_q <- survival::survfit(survival::Surv(.time, .event) ~ Quadrant, data = qs)
-    lr_q <- survival::survdiff(survival::Surv(.time, .event) ~ Quadrant, data = qs)
-    p_q <- 1 - pchisq(lr_q$chisq, df = length(lr_q$n) - 1)
-    message("  4-group quadrant log-rank p = ", signif(p_q, 3),
-            " (events = ", sum(qs$.event), ").")
-    if (requireNamespace("survminer", quietly = TRUE)) {
-      safe_print(survminer::ggsurvplot(fit_q, data = qs, pval = TRUE,
-                                       title = "OS by DLK1 x ABCB1 quadrant")$plot)
-    } else {
-      plot(fit_q, col = seq_along(levels(qs$Quadrant)), lwd = 2,
-           xlab = "Time", ylab = "OS", main = "OS by DLK1 x ABCB1 quadrant")
-    }
-    
-    # (b) Focused prespecified 2-group contrast within DLK1-hi.
-    foc <- qs %>% dplyr::filter(DLK1_grp == "DLK1-hi") %>%
-      dplyr::mutate(res_grp = factor(
-        ifelse(ABCB1_grp == "ABCB1-hi", "resistance-prone(hi/hi)",
-               "ADC-favorable(hi/lo)"),
-        levels = c("ADC-favorable(hi/lo)", "resistance-prone(hi/hi)")))
-    if (dplyr::n_distinct(foc$res_grp) == 2 &&
-        sum(foc$.event) >= 2 && nrow(foc) >= 6) {
-      cox_f <- survival::coxph(survival::Surv(.time, .event) ~ res_grp, data = foc)
-      sf <- summary(cox_f)
-      message("  Focused (within DLK1-hi) resistance-prone vs ADC-favorable: HR=",
-              signif(sf$coef[1, "exp(coef)"], 3),
-              " (95% CI ", signif(sf$conf.int[1, "lower .95"], 3), "-",
-              signif(sf$conf.int[1, "upper .95"], 3),
-              "), p=", signif(sf$coef[1, "Pr(>|z|)"], 3),
-              ". Adult model predicts HR>1.")
-      saveRDS(list(quad_p = p_q, focused = sf),
-              file.path(SEC11_DIR, "11.12_DLK1_ABCB1_survival.rds"))
-    } else {
-      message("  Focused contrast not estimable (event/size limited) - ",
-              "report 4-group result + descriptive trend only.")
-    }
-  } else message("  Skip 11.12: insufficient events/samples in quadrant survival.")
-} else message("  Skip 11.12: quad_df (11.4) or survival columns unavailable.")
-
-
-# ============================================================================
-# ===========  PART E — SYNTHESIS  ==========================================
-# ============================================================================
-
-# ============================================================================
-# ---- 11.13  Manuscript-ready key numbers ----
-# ============================================================================
-# (Was 11.14, renumbered; cross-references updated to the new section numbers.)
-# Collates the headline figures the manuscript quotes, pulling from objects
-# created above where present and emitting NA with a note where a block skipped.
-
-message("\n---- 11.13  Manuscript-ready key numbers ----")
-
-key <- list()
-
-# DLK1 ubiquity / abundance (11.2).
-if (exists("lig_stats")) {
-  ds <- lig_stats %>% dplyr::filter(Gene == "DLK1")
-  if (nrow(ds) == 1) {
-    key$DLK1_mean_log2   <- round(ds$mean_log2, 1)
-    key$DLK1_CV_pct      <- round(ds$CV_pct, 1)
-    key$DLK1_pct_detected <- round(ds$pct_detected, 1)
-  }
-}
-# ABCB1 detection verdict (11.1).
-if (!is.null(dq_tbl)) {
-  ab <- dq_tbl %>% dplyr::filter(Gene == "ABCB1")
-  if (nrow(ab) == 1) key$ABCB1_pct_detected <- round(ab$pct_complete, 1)
-  dl <- dq_tbl %>% dplyr::filter(Gene == "DLK1")
-  if (nrow(dl) == 1) key$DLK1_pct_nonimputed <- round(dl$pct_complete, 1)
-}
-# DLK1-ABCB1 and DLK1-NOTCH1 r (11.3).
-if (!is.null(axis_cor)) {
-  if (all(c("DLK1","ABCB1") %in% rownames(axis_cor)))
-    key$r_DLK1_ABCB1  <- round(axis_cor["DLK1","ABCB1"], 2)
-  if (all(c("DLK1","NOTCH1") %in% rownames(axis_cor)))
-    key$r_DLK1_NOTCH1 <- round(axis_cor["DLK1","NOTCH1"], 2)
-  if (all(c("DLK1","SYP") %in% rownames(axis_cor)))
-    key$r_DLK1_SYP    <- round(axis_cor["DLK1","SYP"], 2)
-}
-# Network neighbourhood sizes (11.6).
-if (length(dlk1_module_genes) > 0)
-  key$DLK1_soft_module_size <- length(dlk1_module_genes) + 1
-if (length(dlk1_community_genes) > 0)
-  key$DLK1_louvain_community_size <- length(dlk1_community_genes) + 1
-# Co-abundance program size (11.5).
-if (!is.null(dlk1_coabund))
-  key$n_coabundance_tested <- nrow(dlk1_coabund)
-
-key_df <- tibble::tibble(metric = names(key),
-                         value = vapply(key, function(x) as.character(x), character(1)))
-write.csv(key_df, file.path(SEC11_DIR, "11.13_manuscript_key_numbers.csv"),
-          row.names = FALSE)
-message("  Key numbers for the manuscript:")
-safe_print(as.data.frame(key_df), row.names = FALSE)
-
-
-# ============================================================================
-# ---- 11.14  Section summary ----
-# ============================================================================
-message("\n---- 11.14  Section 11 summary ----")
-message("  Narrative: detection QC (11.1) -> abundance (11.2) -> adult axis ",
-        "predicted-vs-observed (11.3) -> ABCB1 quadrant proxy (11.4) -> ",
-        "genome-wide co-abundance + GO (11.5) -> co-abundance NETWORK (11.6) ",
-        "-> GPI/ER module (11.7) -> steroidogenic program (11.8) -> fetal ",
-        "identity (11.9) -> RNA/protein concordance (11.10) -> DLK1 survival ",
-        "(11.11) -> DLK1xABCB1 survival (11.12) -> key numbers (11.13).")
-message("  Central results supported by this section:")
-message("   * DLK1 is uniformly high and tumor-enriched, but does not stratify ",
-        "diagnosis or proteome cluster.")
-message("   * The adult DLK1->ABCB1(+) / DLK1-|NOTCH1 axis is NOT reproduced in ",
-        "the bulk pediatric proteome; ABCB1 is incompletely MS-quantified ",
-        "(see 11.1 verdict), which is itself part of the interpretation.")
-message("   * DLK1 co-abundance defines a coherent program dominated by GPI-",
-        "anchor biosynthesis and ER protein-targeting/secretion, with a ",
-        "secondary steroidogenic component - recovered independently by both ",
-        "the soft-threshold module and the hard-threshold Louvain community.")
-message("   * DLK1 alone is not prognostic; the DLK1xABCB1 resistance contrast ",
-        "is event-limited and only descriptively consistent with the adult ",
-        "model.")
-message("\n==================================================================")
-message("  END OF SECTION 11")
-message("==================================================================\n")
+n_tum <- sum(sample_tbl$Group == "tumor", na.rm = TRUE)
+n_pat_naive <- dplyr::n_distinct(sample_tbl$ID_patient[sample_tbl$Group == "tumor"])
+n_pat_eff   <- dplyr::n_distinct(sample_tbl$Patient_effective[sample_tbl$Group == "tumor"])
+message("  tumour specimens     : ", n_tum)
+message("  patients by ID_patient alone : ", n_pat_naive)
+message("  patients after grouping      : ", n_pat_eff,
+        "   <- use this figure when reporting patient numbers")
+message("  specimens from a patient contributing >1: ",
+        sum(sample_tbl$MultipleSamplesPerPatient & sample_tbl$Group == "tumor"))
+message("\n  written: ", csv_path)
+message(strrep("=", 62))
