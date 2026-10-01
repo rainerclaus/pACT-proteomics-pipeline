@@ -580,7 +580,7 @@ set.seed(42)
 # PATH_PHENO — sample information CSV (semicolon-delimited) with at least
 #              file_name, sample_type, and optionally Diagnosis, Ki67, OS, etc.
 # OUTDIR     — all results (CSVs, PDFs, PNGs) are written here
-BASE_DIR  <- normalizePath("/Users/rainerclaus/Desktop/steroids", mustWork = FALSE)
+BASE_DIR  <- normalizePath("/Users/rainerclaus/Desktop/2026_steroidogenesis_proteomics_pACT", mustWork = FALSE)
 PATH_EXPR  <- file.path(BASE_DIR, "data/report.pg_matrix_correct.tsv")
 PATH_PHENO <- file.path(BASE_DIR, "sample_information/sample_info.csv")
 PATH_REPLICATES <- file.path(dirname(PATH_PHENO), "replicate_groups.csv")   # patient-level annotation for 10.32; not distributed
@@ -646,7 +646,7 @@ message("Output directories ready: ", length(ALL_OUT_DIRS), " under ", OUTDIR)
 # COL_GENE_SYMBOL  — column in the expression file that holds gene symbols
 # FIRST_EXPR_COL   — first numeric expression column index (columns 1..5 are annotation)
 # COL_SAMPLE_ID    — column in phenotype file used to match expression columns
-# COL_GROUP        — RAW column encoding sample type: "control", "tumor", or
+# COL_GROUP        — RAW column encoding sample type: "control", "tumour", or
 #                    "empty". "normal" is recoded to "control" in Section 2;
 #                    everything downstream, including all figures, uses "control".
 # COL_DIAGNOSIS    — optional column with numeric diagnosis codes (1=ACC, 2=ACA, 3=ACX, 4=other)
@@ -697,8 +697,8 @@ IMPUTE_DOWNSHIFT         <- 1.8   # downshift of imputation Gaussian (multiples 
 # ============================================================================
 # Centralised colour definitions reused across all plots (groups, clusters,
 # diagnoses, modules) so figures share one consistent visual language.
-GROUP_COLORS_QC <- c(control = "blue", tumor = "red", empty = "grey50")
-GROUP_COLORS_TN <- c(control = "blue", tumor = "red")
+GROUP_COLORS_QC <- c(control = "blue", tumour = "red", empty = "grey50")
+GROUP_COLORS_TN <- c(control = "blue", tumour = "red")
 
 ############################################################
 ##                                                        ##
@@ -853,15 +853,16 @@ pheno <- pheno %>%
   # factor level and palette name derives from one definition. The raw
   # pheno column is untouched.
   mutate(Group_all = factor(
-    dplyr::recode(as.character(.data[[COL_GROUP]]), "normal" = "control"),
-    levels = c("control", "tumor", "empty")))
+    dplyr::recode(as.character(.data[[COL_GROUP]]),
+                  "normal" = "control", "tumor" = "tumour"),
+    levels = c("control", "tumour", "empty")))
 
 # Guard: if the raw COL_GROUP vocabulary ever changes, the recode above turns
 # into a no-op and Group_all becomes all-NA, which would otherwise propagate
 # silently through every downstream filter. Fail loudly instead.
 if (any(is.na(pheno$Group_all))) {
   stop("Group recode failed: ", sum(is.na(pheno$Group_all)),
-       " sample(s) did not map to control/tumor/empty. Raw values present: ",
+       " sample(s) did not map to control/tumour/empty. Raw values present: ",
        paste(sort(unique(as.character(pheno[[COL_GROUP]]))), collapse = ", "),
        ". Update the dplyr::recode() call above to match.")
 }
@@ -903,7 +904,7 @@ safe_print(
     geom_jitter(width = 0.2, alpha = 0.6, size = 2) +
     scale_color_manual(values = GROUP_COLORS_TN, drop = FALSE) +
     theme_minimal() +
-    labs(title = "Detected proteins per sample (QC, control & tumor only)",
+    labs(title = "Detected proteins per sample (QC, control & tumour only)",
          x = "", y = "Detected proteins", color = NULL)
 )
 
@@ -929,12 +930,12 @@ if (nrow(low_cov) > 0) {
 # Matching is done against sample_name_alt (the short label, e.g. "59AT").
 EXCLUDE_SAMPLES <- c("59AT", "59ET")
 
-keep_analysis <- pheno$Group_all %in% c("control", "tumor") &
+keep_analysis <- pheno$Group_all %in% c("control", "tumour") &
   !pheno$sample_name_alt %in% EXCLUDE_SAMPLES
 
 pheno_a <- pheno %>%
   filter(keep_analysis) %>%
-  mutate(Group = factor(as.character(Group_all), levels = c("control", "tumor")))
+  mutate(Group = factor(as.character(Group_all), levels = c("control", "tumour")))
 
 message("Manually excluded samples: ", paste(EXCLUDE_SAMPLES, collapse = ", "))
 
@@ -1040,7 +1041,7 @@ safe_print(
 filter_df <- tibble(
   ProteinID   = rownames(expr_a),
   Rate_normal = present_by_group[["control"]],
-  Rate_tumor  = present_by_group[["tumor"]],
+  Rate_tumor  = present_by_group[["tumour"]],
   Filter      = dplyr::case_when(
     keep_strict  ~ "Strict (viz + DE)",
     keep_liberal ~ "Liberal only (DE)",
@@ -1058,9 +1059,9 @@ safe_print(
                                   "Liberal only (DE)"  = "darkorange",
                                   "Removed"            = "grey80")) +
     theme_minimal() +
-    labs(title = "Per-protein detection rate: control vs. tumor",
+    labs(title = "Per-protein detection rate: control vs. tumour",
          subtitle = "Orange = retained by liberal filter only (group-specific proteins)",
-         x = "Detection rate (control)", y = "Detection rate (tumor)",
+         x = "Detection rate (control)", y = "Detection rate (tumour)",
          color = NULL) +
     guides(color = guide_legend(override.aes = list(size = 2, alpha = 1)))
 )
@@ -1072,7 +1073,7 @@ safe_print(
 # with a vertical line at the filtering threshold.
 filter_long <- bind_rows(
   tibble(Group = "control", Rate = present_by_group[["control"]]),
-  tibble(Group = "tumor",  Rate = present_by_group[["tumor"]])
+  tibble(Group = "tumour",  Rate = present_by_group[["tumour"]])
 )
 
 safe_print(
@@ -1375,7 +1376,7 @@ ensure_dir(SEC6_DIR)   # re-assert: a synced folder can evict an empty dir
 # ============================================================================
 # Rank all proteins by their average z-score across tumor samples.
 # Label the top/bottom 15 plus user-specified genes (IGF2, CCNE1).
-tumor_samples <- pheno_a %>% filter(Group == "tumor") %>% pull(.sample_id)
+tumor_samples <- pheno_a %>% filter(Group == "tumour") %>% pull(.sample_id)
 z_tumor <- z_score_normalized_data[, tumor_samples, drop = FALSE]
 avg_z_scores <- rowMeans(z_tumor, na.rm = TRUE)
 
@@ -1404,8 +1405,8 @@ safe_print(
                     min.segment.length = 0.1,
                     segment.size = 0.2) +
     theme_minimal() +
-    labs(x = "Protein rank (tumor mean z)", y = "Mean Z-score",
-         title = "Tumor mean Z-score ranking (analysis-only)") +
+    labs(x = "Protein rank (tumour mean z)", y = "Mean Z-score",
+         title = "Tumour mean Z-score ranking (analysis-only)") +
     theme(panel.grid.minor = element_blank())
 )
 
@@ -1424,7 +1425,7 @@ colnames(sample_dist_mat) <- colnames(z_score_normalized_data)
 
 # Build annotation data frame for pheatmap
 ann <- data.frame(
-  Group = factor(pheno_a$Group, levels = c("control", "tumor")),
+  Group = factor(pheno_a$Group, levels = c("control", "tumour")),
   stringsAsFactors = FALSE
 )
 rownames(ann) <- pheno_a$.sample_id
@@ -1497,7 +1498,7 @@ top500_ids <- names(sort(row_vars, decreasing = TRUE))[1:min(500, length(row_var
 heat_mat <- z_score_normalized_data[top500_ids, , drop = FALSE]
 
 sample_annotation <- data.frame(
-  SampleType = factor(pheno_a$Group, levels = c("control", "tumor"))
+  SampleType = factor(pheno_a$Group, levels = c("control", "tumour"))
 )
 rownames(sample_annotation) <- pheno_a$.sample_id
 
@@ -1545,7 +1546,7 @@ colnames(design) <- levels(pheno_a$Group)
 #   - Fully complete (no NAs) after Gaussian left-tail imputation
 #   - Follows the Mann-group dual-filter strategy (Schweizer et al. 2023)
 fit <- lmFit(expr_log2_imp, design)
-contrast_matrix <- makeContrasts(tumor - control, levels = design)
+contrast_matrix <- makeContrasts(tumour - control, levels = design)
 fit2 <- contrasts.fit(fit, contrast_matrix)
 fit2 <- eBayes(fit2, robust = ROBUST_EBAYES)
 
@@ -1590,7 +1591,7 @@ safe_print(
     ) +
     scale_color_manual(values = c("TRUE" = "red", "FALSE" = "gray")) +
     theme_minimal() +
-    labs(x = "Log2 fold change (tumor vs control)",
+    labs(x = "Log2 fold change (tumour vs control)",
          y = "-Log10 adjusted p-value",
          color = "Significant",
          title = "Volcano plot (labels: top 15 up + top 15 down by adj.P.Val)") +
@@ -1898,7 +1899,7 @@ geneList_tn <- geneList_tn[order(abs(geneList_tn), decreasing = TRUE)]
 geneList_tn <- geneList_tn[!duplicated(names(geneList_tn))]
 geneList_tn <- sort(geneList_tn, decreasing = TRUE)
 
-message("GSEA ranked list (tumor vs control): ", length(geneList_tn), " unique SYMBOLs")
+message("GSEA ranked list (tumour vs control): ", length(geneList_tn), " unique SYMBOLs")
 
 # ============================================================================
 # ---- 6.7.2  MSigDB Hallmark (H) — GSEA + ORA ----
@@ -1928,9 +1929,9 @@ if (!is.null(gsea_hallmark) && nrow(as.data.frame(gsea_hallmark)) > 0) {
             row.names = FALSE)
   safe_print(enrichplot::dotplot(gsea_hallmark, showCategory = 20, split = ".sign") +
                facet_grid(~ .sign) +
-               ggtitle("GSEA MSigDB Hallmark: tumor vs control"))
+               ggtitle("GSEA MSigDB Hallmark: tumour vs control"))
 } else {
-  message("No significant Hallmark GSEA results (tumor vs control).")
+  message("No significant Hallmark GSEA results (tumour vs control).")
 }
 
 # ORA (separate UP / DOWN for complementary view)
@@ -1983,9 +1984,9 @@ if (!is.null(gsea_c6) && nrow(as.data.frame(gsea_c6)) > 0) {
             row.names = FALSE)
   safe_print(enrichplot::dotplot(gsea_c6, showCategory = 20, split = ".sign") +
                facet_grid(~ .sign) +
-               ggtitle("GSEA MSigDB C6 oncogenic signatures: tumor vs control"))
+               ggtitle("GSEA MSigDB C6 oncogenic signatures: tumour vs control"))
 } else {
-  message("No significant C6 oncogenic GSEA results (tumor vs control).")
+  message("No significant C6 oncogenic GSEA results (tumour vs control).")
 }
 
 # ============================================================================
@@ -2030,7 +2031,7 @@ gsea_reactome_tn <- tryCatch({
     eps           = 1e-10,
     verbose       = FALSE
   )
-}, error = function(e) { message("Reactome GSEA (tumor vs control) failed: ", e$message); NULL })
+}, error = function(e) { message("Reactome GSEA (tumour vs control) failed: ", e$message); NULL })
 
 if (!is.null(gsea_reactome_tn) && nrow(as.data.frame(gsea_reactome_tn)) > 0) {
   # Convert ENTREZ gene IDs in results to readable SYMBOLs
@@ -2042,7 +2043,7 @@ if (!is.null(gsea_reactome_tn) && nrow(as.data.frame(gsea_reactome_tn)) > 0) {
   
   safe_print(enrichplot::dotplot(gsea_reactome_tn, showCategory = 25, split = ".sign") +
                facet_grid(~ .sign) +
-               ggtitle("GSEA Reactome: tumor vs control"))
+               ggtitle("GSEA Reactome: tumour vs control"))
   
   # Optional: enrichment map (network of related pathways)
   # Useful for identifying pathway clusters (e.g., all immune-related,
@@ -2050,10 +2051,10 @@ if (!is.null(gsea_reactome_tn) && nrow(as.data.frame(gsea_reactome_tn)) > 0) {
   if (nrow(as.data.frame(gsea_reactome_tn)) >= 5) {
     gsea_reactome_tn_pt <- pairwise_termsim(gsea_reactome_tn)
     safe_print(enrichplot::emapplot(gsea_reactome_tn_pt, showCategory = 30) +
-                 ggtitle("Reactome GSEA enrichment map (tumor vs control)"))
+                 ggtitle("Reactome GSEA enrichment map (tumour vs control)"))
   }
 } else {
-  message("No significant Reactome GSEA results (tumor vs control).")
+  message("No significant Reactome GSEA results (tumour vs control).")
 }
 
 # ============================================================================
@@ -2098,13 +2099,13 @@ if (!is.null(gsea_cp) && nrow(as.data.frame(gsea_cp)) > 0) {
   # Show top 30 (CP is large; expect many significant hits)
   safe_print(enrichplot::dotplot(gsea_cp, showCategory = 30, split = ".sign") +
                facet_grid(~ .sign) +
-               ggtitle("GSEA C2:CP Canonical Pathways: tumor vs control"))
+               ggtitle("GSEA C2:CP Canonical Pathways: tumour vs control"))
   
   # Enrichment map for pathway clustering
   if (nrow(as.data.frame(gsea_cp)) >= 5) {
     gsea_cp_pt <- pairwise_termsim(gsea_cp)
     safe_print(enrichplot::emapplot(gsea_cp_pt, showCategory = 30) +
-                 ggtitle("C2:CP Canonical Pathways enrichment map (tumor vs control)"))
+                 ggtitle("C2:CP Canonical Pathways enrichment map (tumour vs control)"))
   }
   
   # Focused sub-views for your four areas of interest:
@@ -2166,7 +2167,7 @@ if (!is.null(gsea_cp) && nrow(as.data.frame(gsea_cp)) > 0) {
           scale_fill_manual(values = c(Activated = "firebrick", Suppressed = "steelblue")) +
           geom_vline(xintercept = 0, linetype = "solid", color = "grey30") +
           theme_minimal() +
-          labs(title = paste0("C2:CP — ", cat, " pathways (tumor vs control)"),
+          labs(title = paste0("C2:CP — ", cat, " pathways (tumour vs control)"),
                subtitle = paste0(nrow(cat_hits), " significant pathways in this category"),
                x = "Normalised Enrichment Score (NES)", y = "", fill = "") +
           theme(legend.position = "top", axis.text.y = element_text(size = 7))
@@ -2177,7 +2178,7 @@ if (!is.null(gsea_cp) && nrow(as.data.frame(gsea_cp)) > 0) {
   }
   
 } else {
-  message("No significant C2:CP GSEA results (tumor vs control).")
+  message("No significant C2:CP GSEA results (tumour vs control).")
 }
 
 # ============================================================================
@@ -2209,9 +2210,9 @@ if (!is.null(gsea_cgp) && nrow(as.data.frame(gsea_cgp)) > 0) {
   # Show top 25 (CGP is large, many hits expected)
   safe_print(enrichplot::dotplot(gsea_cgp, showCategory = 25, split = ".sign") +
                facet_grid(~ .sign) +
-               ggtitle("GSEA MSigDB C2:CGP (chemical/genetic perturbations): tumor vs control"))
+               ggtitle("GSEA MSigDB C2:CGP (chemical/genetic perturbations): tumour vs control"))
 } else {
-  message("No significant C2:CGP GSEA results (tumor vs control).")
+  message("No significant C2:CGP GSEA results (tumour vs control).")
 }
 
 # ============================================================================
@@ -2492,7 +2493,7 @@ if (length(le_sets) >= 5) {
       scale_size_continuous(range = c(2, 8), name = "Pathways\nin cluster") +
       geom_vline(xintercept = 0, linetype = "solid", color = "grey30") +
       theme_minimal() +
-      labs(title = "Non-redundant pathway themes (tumor vs control)",
+      labs(title = "Non-redundant pathway themes (tumour vs control)",
            subtitle = paste0(nrow(rep_plot_df), " themes from ",
                              n_pw, " significant pathways"),
            x = "NES of representative pathway", y = "", fill = "") +
@@ -2852,7 +2853,7 @@ if (exists("le_all") && nrow(le_all) > 0) {
   message("FINAL PRIORITY RANKING OF BIOLOGICAL THEMES")
   message("Primary evidence: ActivePathways (Brown's method)")
   message("Secondary evidence: heuristic composite score")
-  message("(tumor vs control)")
+  message("(tumour vs control)")
   message("========================================\n")
   safe_print(as.data.frame(priority_ranking %>%
                              dplyr::select(theme, ap_combined_padj, ap_n_pathways,
@@ -2881,7 +2882,7 @@ if (exists("le_all") && nrow(le_all) > 0) {
                          name = "Statistical support") +
       coord_flip() +
       theme_minimal() +
-      labs(title    = "Priority ranking of biological themes (tumor vs control)",
+      labs(title    = "Priority ranking of biological themes (tumour vs control)",
            subtitle = paste0("Solid bars: confirmed by ActivePathways (Brown's method, FDR < 0.05)\n",
                              "Faded bars: heuristic convergence only — treat as exploratory"),
            x = "", y = "Heuristic priority score",
@@ -2913,7 +2914,7 @@ ensure_dir(SEC7_DIR)   # re-assert: a synced folder can evict an empty dir
 # droplevels() removes the unused "control" factor level to avoid
 # empty groups in downstream model matrices and plots.
 pheno_t <- pheno_a %>%
-  filter(Group == "tumor") %>%
+  filter(Group == "tumour") %>%
   droplevels()
 
 tumor_ids <- pheno_t$.sample_id
@@ -3016,7 +3017,7 @@ pheatmap(
   show_rownames     = TRUE,
   show_colnames     = FALSE,
   clustering_method = "ward.D2",
-  main              = paste0("Top ", TOP_N_DISC, " discriminating proteins (F-test), tumor-only"),
+  main              = paste0("Top ", TOP_N_DISC, " discriminating proteins (F-test), tumour-only"),
   breaks            = breaks,
   color             = hm_cols
 )
@@ -3106,7 +3107,7 @@ safe_print(
       x = "Log2 fold change (ACC vs ACA)",
       y = "-Log10 adjusted p-value",
       color = "Significant",
-      title = "Volcano: ACC vs ACA (tumor-only; labels = top 15 up + top 15 down by adj.P.Val)"
+      title = "Volcano: ACC vs ACA (tumour-only; labels = top 15 up + top 15 down by adj.P.Val)"
     ) +
     theme(legend.position = "top")
 )
@@ -3291,7 +3292,7 @@ safe_print(
     stat_summary(fun = mean, geom = "point", size = 1.6) +
     theme_minimal() +
     facet_wrap(~ Feature, scales = "free_y", ncol = 4) +
-    labs(title = "Top monotonic proteins across ACA → ACX → ACC",
+    labs(title = "Top monotonic proteins across ACA - ACX - ACC",
          x = "", y = "Abundance (log2)")
 )
 
@@ -3473,7 +3474,7 @@ for (i in seq_len(nrow(sig_pcs))) {
     plot_df_top <- plot_df_top %>%
       dplyr::left_join(gene_dir, by = c("Gene" = "SYMBOL")) %>%
       dplyr::mutate(
-        label = paste0(Gene, " (", ifelse(Direction == "Increases ACA->ACC", "\u2191", "\u2193"), ")"),
+        label = paste0(Gene, " (", ifelse(Direction == "Increases ACA->ACC", "up", "down"), ")"),
         label = factor(label, levels = unique(label))
       )
     
@@ -3765,7 +3766,7 @@ DX_COLS <- c(ACC = "deepskyblue", ACA = "orange", ACX = "darkgreen")
 # ---- Tumor-only subset ----
 # ============================================================================
 pheno_zone <- pheno_a %>%
-  dplyr::filter(Group == "tumor") %>%
+  dplyr::filter(Group == "tumour") %>%
   dplyr::mutate(
     Dx3 = dplyr::case_when(
       as.character(.data[[COL_DIAGNOSIS]]) == "1" ~ "ACC",
@@ -3865,7 +3866,7 @@ safe_print(
     ggplot2::scale_color_manual(values = DX_COLS, drop = FALSE, na.value = "grey60") +
     ggplot2::theme_minimal() +
     ggplot2::labs(
-      title = "Cortex vs Medulla marker scores (tumor-only)",
+      title = "Cortex vs Medulla marker scores (tumour-only)",
       x = "Cortex score (mean z)",
       y = "Medulla score (mean z)",
       color = NULL
@@ -3890,7 +3891,7 @@ safe_print(
     ggplot2::geom_point(size = 2, alpha = 0.8) +
     ggplot2::scale_color_manual(values = DX_COLS, drop = FALSE, na.value = "grey60") +
     ggplot2::theme_minimal() +
-    ggplot2::labs(title = "ZF vs ZR marker scores (tumor-only)",
+    ggplot2::labs(title = "ZF vs ZR marker scores (tumour-only)",
                   x = "ZF score (mean z)", y = "ZR score (mean z)", color = NULL)
 )
 
@@ -3899,7 +3900,7 @@ safe_print(
     ggplot2::geom_point(size = 2, alpha = 0.8) +
     ggplot2::scale_color_manual(values = DX_COLS, drop = FALSE, na.value = "grey60") +
     ggplot2::theme_minimal() +
-    ggplot2::labs(title = "ZF vs ZG marker scores (tumor-only)",
+    ggplot2::labs(title = "ZF vs ZG marker scores (tumour-only)",
                   x = "ZF score (mean z)", y = "ZG score (mean z)", color = NULL)
 )
 
@@ -3940,7 +3941,7 @@ if (length(sel_all) == 0) {
       Zone = c(ZG = "grey30", ZF = "grey60", ZR = "grey80")
     ),
     show_colnames = FALSE,
-    main = "Zone marker panel heatmap (ZG / ZF / ZR blocks; tumor-only)"
+    main = "Zone marker panel heatmap (ZG / ZF / ZR blocks; tumour-only)"
   )
 }
 
@@ -4066,7 +4067,7 @@ if (length(sel_ZG_comp) < 1 || length(sel_ZF_comp) < 1 || length(sel_ZR_comp) < 
         ggplot2::scale_color_manual(values = DX_COLS, drop = FALSE, na.value = "grey60") +
         ggplot2::theme_minimal() +
         ggplot2::labs(
-          title = "Ternary plot: ZG / ZF / ZR composition (tumor-only)",
+          title = "Ternary plot: ZG / ZF / ZR composition (tumour-only)",
           color = NULL
         )
     )
@@ -4100,7 +4101,7 @@ ensure_dir(SEC8_DIR)   # re-assert: a synced folder can evict an empty dir
 #   8.13 Minimal IHC marker panel selection
 #
 
-message("\n======== Section 8: Unsupervised tumor subgroup discovery ========\n")
+message("\n======== Section 8: Unsupervised tumour subgroup discovery ========\n")
 
 # ============================================================================
 # ---- 8.0  Reuse tumor-only objects from Section 7 ----
@@ -4123,7 +4124,7 @@ pheno_t <- pheno_t %>%
     Dx3 = factor(Dx3, levels = c("ACA", "ACX", "ACC", "Other"))
   )
 
-message("Tumor Dx3 distribution:")
+message("Tumour Dx3 distribution:")
 safe_print(table(pheno_t$Dx3, useNA = "ifany"))
 
 # ============================================================================
@@ -4141,7 +4142,7 @@ safe_print(table(pheno_t$Dx3, useNA = "ifany"))
 z_clust <- z_t  # full protein × sample matrix
 
 message("Clustering input: ", nrow(z_clust), " proteins × ",
-        ncol(z_clust), " tumor samples (full proteome)")
+        ncol(z_clust), " tumour samples (full proteome)")
 
 # NMF requires non-negative input.  Shift the z-score matrix so that
 # the global minimum becomes zero.  This preserves relative distances
@@ -4916,7 +4917,7 @@ if ("Methylierungsgruppe" %in% colnames(pheno_t)) {
 # ============================================================================
 # ---- 8.8.3  Cluster × Tumor stage (COG) ----
 # ============================================================================
-message("\n---- 8.8.3 Cluster x COG tumor stage ----")
+message("\n---- 8.8.3 Cluster x COG tumour stage ----")
 
 if ("COG_stadium" %in% colnames(pheno_t)) {
   p_cog <- run_fisher(pheno_t$Cluster_CCP, pheno_t$COG_clean)
@@ -5034,16 +5035,16 @@ if ("Ki67_index" %in% colnames(pheno_t)) {
 # ============================================================================
 # ---- 8.8.12  Cluster × Tumor volume (violin + Kruskal-Wallis) ----
 # ============================================================================
-message("\n---- 8.8.12 Cluster x Tumor volume ----")
+message("\n---- 8.8.12 Cluster x Tumour volume ----")
 
 if ("Tumor_volume" %in% colnames(pheno_t)) {
   vol_num <- suppressWarnings(as.numeric(as.character(pheno_t$Tumor_volume)))
   pheno_t$Tumor_volume_num <- vol_num
   p_vol <- run_kw(pheno_t$Cluster_CCP, vol_num)
   clinical_assoc$Volume_KW_p <- p_vol
-  message("Cluster x Tumor volume (KW): p = ", signif(p_vol, 4))
+  message("Cluster x Tumour volume (KW): p = ", signif(p_vol, 4))
   plot_violin_kw(pheno_t %>% dplyr::mutate(Tumor_volume = Tumor_volume_num),
-                 "Tumor_volume", "Tumor volume (cm3)", p_vol)
+                 "Tumor_volume", "Tumour volume (cm3)", p_vol)
 }
 
 # Save clinical association summary
@@ -7385,7 +7386,7 @@ de_druggable <- results %>%
 de_druggable_sig <- de_druggable %>%
   dplyr::filter(adj.P.Val < DE_FDR, abs(logFC) > DE_LOGFC)
 
-message("Druggable DE proteins (tumor vs control): ",
+message("Druggable DE proteins (tumour vs control): ",
         nrow(de_druggable_sig), " significant / ", nrow(de_druggable), " detected")
 
 write.csv(de_druggable,
@@ -7864,7 +7865,7 @@ message("\n---- 9.2 Druggable proteome analysis complete ----")
 message("Key outputs in: ", SEC9_DIR)
 message("  9.2_drug_target_database_full.csv            — complete multi-DB annotation (~300 targets, all classes)")
 message("  9.2_druggable_proteome_all_detected.csv      — all detected druggable proteins")
-message("  9.2_druggable_proteome_significant_DE.csv    — DE targets (tumor vs control)")
+message("  9.2_druggable_proteome_significant_DE.csv    — DE targets (tumour vs control)")
 message("  9.2_druggable_family_summary.csv             — summary by target family")
 message("  9.2_ADC_antibody_targets_tumour_upregulated.csv — surface/ADC candidates")
 message("  9.2_druggable_targets_per_cluster.csv        — cluster-specific targets (all classes)")
@@ -7981,14 +7982,14 @@ if (nrow(kinase_scores) >= 3) {
   
   kinase_results <- tibble(
     Pathway = rownames(kinase_scores),
-    Mean_Tumor  = rowMeans(kinase_scores[, group_vec == "tumor", drop = FALSE], na.rm = TRUE),
+    Mean_Tumor  = rowMeans(kinase_scores[, group_vec == "tumour", drop = FALSE], na.rm = TRUE),
     Mean_Normal = rowMeans(kinase_scores[, group_vec == "control", drop = FALSE], na.rm = TRUE)
   ) %>%
     dplyr::mutate(Delta = Mean_Tumor - Mean_Normal)
   
   # Wilcoxon test per pathway
   kinase_results$P_value <- sapply(seq_len(nrow(kinase_scores)), function(i) {
-    tumor_vals  <- kinase_scores[i, group_vec == "tumor"]
+    tumor_vals  <- kinase_scores[i, group_vec == "tumour"]
     normal_vals <- kinase_scores[i, group_vec == "control"]
     if (length(tumor_vals) < 3 || length(normal_vals) < 3) return(NA_real_)
     tryCatch(wilcox.test(tumor_vals, normal_vals)$p.value, error = function(e) NA_real_)
@@ -8153,7 +8154,7 @@ if (has_fetal)  fa_df$Fetal_score  <- as.numeric(fetal_score[fa_df$Sample])
 if (has_mature) fa_df$Mature_score <- as.numeric(mature_score[fa_df$Sample])
 if (has_fetal && has_mature) fa_df$FM_ratio <- fa_df$Fetal_score - fa_df$Mature_score
 
-fa_tumor <- fa_df %>% dplyr::filter(Group == "tumor")
+fa_tumor <- fa_df %>% dplyr::filter(Group == "tumour")
 fa_cl    <- fa_tumor %>% dplyr::filter(!is.na(Cluster_CCP))
 
 write.csv(fa_df, file.path(SEC9_DIR, "9.4_fetal_vs_mature_scores.csv"), row.names = FALSE)
@@ -8165,7 +8166,7 @@ write.csv(fa_df, file.path(SEC9_DIR, "9.4_fetal_vs_mature_scores.csv"), row.name
 if (has_fetal) {
   
   # ---- Plot 1: Fetal score — Tumor vs Control ----
-  wt_fetal <- wilcox.test(fa_df$Fetal_score[fa_df$Group == "tumor"],
+  wt_fetal <- wilcox.test(fa_df$Fetal_score[fa_df$Group == "tumour"],
                           fa_df$Fetal_score[fa_df$Group == "control"])
   message("Fetal score: tumour vs control (Wilcoxon p = ", signif(wt_fetal$p.value, 4), ")")
   
@@ -8211,7 +8212,7 @@ if (has_fetal) {
 if (has_mature) {
   
   # ---- Plot 3: Mature score — Tumor vs Control ----
-  wt_mature <- wilcox.test(fa_df$Mature_score[fa_df$Group == "tumor"],
+  wt_mature <- wilcox.test(fa_df$Mature_score[fa_df$Group == "tumour"],
                            fa_df$Mature_score[fa_df$Group == "control"])
   message("Mature score: tumour vs control (Wilcoxon p = ", signif(wt_mature$p.value, 4), ")")
   
@@ -8258,7 +8259,7 @@ if (has_mature) {
 if (has_fetal && has_mature) {
   
   # ---- Plot 5: FM ratio — Tumor vs Control ----
-  wt_ratio <- wilcox.test(fa_df$FM_ratio[fa_df$Group == "tumor"],
+  wt_ratio <- wilcox.test(fa_df$FM_ratio[fa_df$Group == "tumour"],
                           fa_df$FM_ratio[fa_df$Group == "control"])
   message("FM ratio: tumour vs control (Wilcoxon p = ", signif(wt_ratio$p.value, 4), ")")
   
@@ -8454,7 +8455,7 @@ if (length(igf_sel) >= 5) {
             row.names = FALSE)
   
   # Cluster-specific IGF activity
-  igf_tumor <- igf_score_df %>% dplyr::filter(Group == "tumor", !is.na(Cluster_CCP))
+  igf_tumor <- igf_score_df %>% dplyr::filter(Group == "tumour", !is.na(Cluster_CCP))
   if (nrow(igf_tumor) >= 5) {
     kw_igf <- kruskal.test(IGF_score ~ Cluster_CCP, data = igf_tumor)
     message("IGF pathway score × cluster (KW): p = ", signif(kw_igf$p.value, 4))
@@ -8545,7 +8546,7 @@ if (!all(is.na(wnt_score))) {
   )
   
   # Wnt score by cluster (tumour-only)
-  wnt_tumor <- wnt_df %>% dplyr::filter(Group == "tumor", !is.na(Cluster_CCP))
+  wnt_tumor <- wnt_df %>% dplyr::filter(Group == "tumour", !is.na(Cluster_CCP))
   if (nrow(wnt_tumor) >= 5) {
     kw_wnt <- kruskal.test(Wnt_score ~ Cluster_CCP, data = wnt_tumor)
     message("Wnt score × cluster (KW): p = ", signif(kw_wnt$p.value, 4))
@@ -8564,7 +8565,7 @@ if (!all(is.na(wnt_score))) {
   }
   
   # Wnt score by Dx3
-  wnt_dx <- wnt_df %>% dplyr::filter(Group == "tumor", !is.na(Dx3))
+  wnt_dx <- wnt_df %>% dplyr::filter(Group == "tumour", !is.na(Dx3))
   if (nrow(wnt_dx) >= 5 && dplyr::n_distinct(wnt_dx$Dx3) >= 2) {
     kw_wnt_dx <- kruskal.test(Wnt_score ~ Dx3, data = wnt_dx)
     message("Wnt score × Dx3 (KW): p = ", signif(kw_wnt_dx$p.value, 4))
@@ -8744,7 +8745,7 @@ if (length(tp53_sel) >= 5) {
     )
     
     # Plot: p53 protein vs target score scatter (tumour only)
-    tp53_tumor <- tp53_df %>% dplyr::filter(Group == "tumor")
+    tp53_tumor <- tp53_df %>% dplyr::filter(Group == "tumour")
     if (!all(is.na(tp53_tumor$P53_protein)) && nrow(tp53_tumor) > 3) {
       safe_print(
         ggplot(tp53_tumor, aes(x = P53_protein, y = Target_score)) +
@@ -8754,7 +8755,7 @@ if (length(tp53_sel) >= 5) {
                              na.value = "grey60") +
           theme_minimal() +
           labs(title = "TP53: protein level vs target gene activity",
-               subtitle = "High protein + low targets → missense mutant (stabilised, LOF)",
+               subtitle = "High protein + low targets: missense mutant (stabilised, LOF)",
                x = "TP53 protein z-score", y = "p53 target score", color = "Diagnosis")
       )
     }
@@ -8863,7 +8864,7 @@ if (!is.null(dim(immune_scores)) && ncol(immune_scores) >= 2) {
   }
   
   # Cluster-specific immune profile
-  immune_tumor <- immune_long %>% dplyr::filter(Group == "tumor", !is.na(Cluster_CCP))
+  immune_tumor <- immune_long %>% dplyr::filter(Group == "tumour", !is.na(Cluster_CCP))
   if (nrow(immune_tumor) > 0) {
     safe_print(
       ggplot(immune_tumor, aes(x = Cell_type, y = Score, fill = Cluster_CCP)) +
@@ -8912,7 +8913,7 @@ if (!is.null(dim(immune_scores)) && ncol(immune_scores) >= 2) {
   message("\nImmune scores × cluster (Kruskal-Wallis):")
   imm_stats <- list()
   for (ct in names(immune_signatures)) {
-    ct_data <- immune_df %>% dplyr::filter(Group == "tumor", !is.na(Cluster_CCP))
+    ct_data <- immune_df %>% dplyr::filter(Group == "tumour", !is.na(Cluster_CCP))
     if (ct %in% colnames(ct_data) && sum(!is.na(ct_data[[ct]])) >= 5) {
       kw <- tryCatch(
         kruskal.test(ct_data[[ct]] ~ ct_data$Cluster_CCP),
@@ -9007,14 +9008,14 @@ if (nrow(metab_scores) >= 3) {
   # Tumor vs control comparison
   metab_results <- tibble(
     Pathway     = rownames(metab_scores),
-    Mean_Tumor  = rowMeans(metab_scores[, group_vec_m == "tumor", drop = FALSE], na.rm = TRUE),
+    Mean_Tumor  = rowMeans(metab_scores[, group_vec_m == "tumour", drop = FALSE], na.rm = TRUE),
     Mean_Normal = rowMeans(metab_scores[, group_vec_m == "control", drop = FALSE], na.rm = TRUE)
   ) %>%
     dplyr::mutate(Delta = Mean_Tumor - Mean_Normal)
   
   metab_results$P_value <- sapply(seq_len(nrow(metab_scores)), function(i) {
     tryCatch(
-      wilcox.test(metab_scores[i, group_vec_m == "tumor"],
+      wilcox.test(metab_scores[i, group_vec_m == "tumour"],
                   metab_scores[i, group_vec_m == "control"])$p.value,
       error = function(e) NA_real_
     )
@@ -9921,7 +9922,7 @@ detection_list <- lapply(STEROID_GENES, function(sym) {
   bp<-dplyr::coalesce(ps,pl,pr)
   nn<-nt<-NA_integer_; mn<-mt<-NA_real_
   if(!is.na(bp)&&bp %in% rownames(expr_a)){
-    nids<-pheno_a$.sample_id[pheno_a$Group=="control"]; tids<-pheno_a$.sample_id[pheno_a$Group=="tumor"]
+    nids<-pheno_a$.sample_id[pheno_a$Group=="control"]; tids<-pheno_a$.sample_id[pheno_a$Group=="tumour"]
     vn<-as.numeric(expr_a[bp,intersect(nids,colnames(expr_a))])
     vt<-as.numeric(expr_a[bp,intersect(tids,colnames(expr_a))])
     nn<-sum(!is.na(vn));nt<-sum(!is.na(vt))
@@ -9984,7 +9985,7 @@ show_plot(ggplot(cat_tier,aes(x=Category,fill=Tier))+geom_bar(alpha=0.85,positio
 # ============================================================================
 # Per-enzyme tumor-vs-control differential abundance (limma), the steroidogenic
 # counterpart to the genome-wide DE in Section 6.
-message("\n---- 10.2 Tumor vs Control differential abundance ----")
+message("\n---- 10.2 Tumour vs control differential abundance ----")
 
 detected_strict<-detection_df %>% dplyr::filter(In_Strict) %>% dplyr::pull(Gene)
 detected_liberal_only<-detection_df %>% dplyr::filter(!In_Strict,In_Liberal) %>% dplyr::pull(Gene)
@@ -10012,8 +10013,21 @@ steroid_long<-dplyr::bind_rows(sl) %>%
   dplyr::mutate(Category=assign_steroid_category(Gene),Category=factor(Category,levels=CATEGORY_LEVELS))
 
 # Facet labels with stats
+# ---- Shared facet order for every per-protein grid ----
+# Supplementary Figures S1C (tumour vs control), S2 (by proteomic cluster) and
+# S2 (by histological diagnosis) show the same 66 proteins. Previously each
+# ordered its facets by its own test statistic, so the same protein sat in a
+# different position in each grid and the three could not be read against one
+# another. All three now use one order: tumour-vs-control log2 fold change,
+# descending, so every grid runs from the most increased protein to the most
+# decreased and position is comparable across figures.
+STEROID_FACET_ORDER <- detection_df %>%
+  dplyr::filter(Status != "Not detected") %>%
+  dplyr::arrange(dplyr::desc(dplyr::coalesce(logFC_TvN, -Inf))) %>%
+  dplyr::pull(Gene)
+
 stl<-steroid_long %>% dplyr::group_by(Gene,Category) %>%
-  dplyr::summarise(p_val=tryCatch(wilcox.test(Abundance[Group=="tumor"],Abundance[Group=="control"])$p.value,
+  dplyr::summarise(p_val=tryCatch(wilcox.test(Abundance[Group=="tumour"],Abundance[Group=="control"])$p.value,
                                   error=function(e)NA_real_),.groups="drop") %>%
   dplyr::left_join(detection_df %>% dplyr::select(Gene,logFC_TvN,adj_P_Val,Status),by="Gene") %>%
   dplyr::mutate(tier_mark=dplyr::case_when(Status=="Liberal only"~"*",Status=="Raw only"~"\u2020",TRUE~""),
@@ -10021,7 +10035,7 @@ stl<-steroid_long %>% dplyr::group_by(Gene,Category) %>%
                 # (The unadjusted Wilcoxon p_val is retained in the source CSV.)
                 fl=paste0(Gene,tier_mark,"\n(BH p=",ifelse(is.finite(adj_P_Val),signif(adj_P_Val,2),"NA"),
                           ifelse(is.finite(logFC_TvN),paste0(", FC=",round(logFC_TvN,2)),""),")")) %>%
-  dplyr::arrange(Category,dplyr::desc(abs(logFC_TvN)))
+  dplyr::arrange(match(Gene, STEROID_FACET_ORDER))
 steroid_long<-steroid_long %>% dplyr::left_join(stl %>% dplyr::select(Gene,fl),by="Gene") %>%
   dplyr::mutate(fl=factor(fl,levels=stl$fl))
 
@@ -10140,7 +10154,7 @@ if(!STEROID_READY){ message("  Skip 10.3.") } else {
     dplyr::left_join(pheno_a %>% dplyr::select(.sample_id,Group),by=c("Sample"=".sample_id"))
   if("Cluster" %in% colnames(ann_col_10)){ck<-ann_col_10$Cluster;names(ck)<-rownames(ann_col_10);pdf_s$Cluster<-ck[pdf_s$Sample]}
   show_plot(ggplot(pdf_s,aes(x=PC1,y=PC2,color=Cluster,shape=Group))+geom_point(size=3.5,alpha=0.85)+
-              scale_color_manual(values=ep10)+scale_shape_manual(values=c(control=17,tumor=16))+theme_minimal()+
+              scale_color_manual(values=ep10)+scale_shape_manual(values=c(control=17,tumour=16))+theme_minimal()+
               labs(x=paste0("PC1 (",pve[1],"%)"),y=paste0("PC2 (",pve[2],"%)"),title="PCA steroid panel -- by cluster"))
   show_plot(ggplot(pdf_s,aes(x=PC1,y=PC2,color=Group))+geom_point(size=3,alpha=0.8)+
               scale_color_manual(values=GROUP_COLORS_TN)+theme_minimal()+
@@ -10203,7 +10217,7 @@ message("\n---- 10.5 Cluster-centric profiles ----")
 if(!STEROID_READY){ message("  Skip 10.5.") } else {
   
   # Per-enzyme by cluster
-  slt<-steroid_long %>% dplyr::filter(Group=="tumor") %>%
+  slt<-steroid_long %>% dplyr::filter(Group=="tumour") %>%
     dplyr::left_join(pheno_t %>% dplyr::select(.sample_id,Cluster_CCP,Dx3),by=c("Sample"=".sample_id")) %>%
     dplyr::filter(!is.na(Cluster_CCP))
   if(nrow(slt)>0){
@@ -10216,20 +10230,55 @@ if(!STEROID_READY){ message("  Skip 10.5.") } else {
       dplyr::mutate(tier_mark=dplyr::case_when(Status=="Liberal only"~"*",
                                                Status=="Raw only"~"\u2020", TRUE~""),
                     kl=paste0(Gene,tier_mark,"\n(KW BH p=",signif(padj,2),")")) %>%
-      dplyr::arrange(Category,kp)
+      dplyr::arrange(match(Gene, STEROID_FACET_ORDER))
     write.csv(kwg,file.path(SEC10_DIR,"10.5_KW_per_gene.csv"),row.names=FALSE)
     slt<-slt %>% dplyr::left_join(kwg %>% dplyr::select(Gene,kl),by="Gene") %>%
       dplyr::mutate(kl=factor(kl,levels=kwg$kl))
     nct<-5; nrt<-ceiling(dplyr::n_distinct(slt$Gene)/nct)
-    cep<-ggplot(slt,aes(x=Cluster_CCP,y=Abundance,fill=Cluster_CCP))+
-      geom_violin(alpha=0.4,linewidth=0.3)+geom_jitter(aes(shape=Dx3),width=0.12,size=1.2,alpha=0.6)+
-      scale_fill_manual(values=cluster_pal)+
-      scale_shape_manual(values=c(ACA=16,ACX=17,ACC=15,Other=3),na.value=4)+
-      facet_wrap(~kl,scales="free_y",ncol=nct)+theme_minimal()+
-      labs(title="Steroid proteins per cluster (shape = diagnosis)",x="",y="log2 abundance",fill="Cluster",shape="Dx")+
-      theme(legend.position="bottom",strip.text=element_text(size=7,face="bold"),
-            axis.text.x=element_text(size=7,angle=45,hjust=1))
-    show_plot(cep)
+    # Two separate grids rather than one. Encoding cluster as fill and diagnosis
+    # as point shape in a single 66-facet grid made the diagnosis effect
+    # effectively invisible; each grouping now gets its own panel and its own
+    # established palette.
+    # `dat` is passed explicitly rather than read from the enclosing scope.
+    # An earlier version relied on local({ slt <- slt_dx; .grid(...) }) to swap
+    # the data, but R is lexically scoped: .grid would have kept reading the
+    # OUTER slt, so the diagnosis grid would have been drawn with the cluster
+    # facet labels and cluster p-values - wrong, and silently so.
+    .grid <- function(dat, xv, pal, ttl, labname) {
+      s <- dat %>% dplyr::filter(!is.na(.data[[xv]])) %>%
+        dplyr::mutate(.g = droplevels(factor(.data[[xv]])))
+      if (dplyr::n_distinct(s$.g) < 2) return(invisible(NULL))
+      show_plot(
+        ggplot(s, aes(x = .g, y = Abundance, fill = .g)) +
+          geom_violin(alpha = 0.4, linewidth = 0.3) +
+          geom_jitter(width = 0.12, size = 1.2, alpha = 0.6) +
+          scale_fill_manual(values = pal, drop = FALSE) +
+          facet_wrap(~ kl, scales = "free_y", ncol = nct) +
+          theme_minimal() +
+          labs(title = ttl, x = "", y = "log2 abundance", fill = labname) +
+          theme(legend.position = "bottom",
+                strip.text = element_text(size = 7, face = "bold"),
+                axis.text.x = element_text(size = 7, angle = 45, hjust = 1)))
+    }
+    .grid(slt, "Cluster_CCP", cluster_pal,
+          "Steroid proteins by proteomic cluster", "Cluster")
+    # per-diagnosis significance for the second grid
+    kwd <- slt %>% dplyr::filter(!is.na(Dx3)) %>% dplyr::group_by(Gene) %>%
+      dplyr::summarise(kp = tryCatch(kruskal.test(Abundance ~ droplevels(factor(Dx3)))$p.value,
+                                     error = function(e) NA_real_), .groups = "drop") %>%
+      dplyr::mutate(padj = p.adjust(kp, "BH")) %>%
+      dplyr::left_join(detection_df %>% dplyr::select(Gene, Status), by = "Gene") %>%
+      dplyr::mutate(tier_mark = dplyr::case_when(Status == "Liberal only" ~ "*",
+                                                 Status == "Raw only" ~ "\u2020", TRUE ~ ""),
+                    kl_dx = paste0(Gene, tier_mark, "\n(KW BH p=", signif(padj, 2), ")")) %>%
+      dplyr::arrange(match(Gene, STEROID_FACET_ORDER))
+    slt_dx <- slt %>% dplyr::select(-dplyr::any_of("kl")) %>%
+      dplyr::left_join(kwd %>% dplyr::select(Gene, kl = kl_dx), by = "Gene") %>%
+      dplyr::mutate(kl = factor(kl, levels = kwd$kl_dx))
+    .grid(slt_dx, "Dx3", dx_pal,
+          "Steroid proteins by histological diagnosis", "Diagnosis")
+    write.csv(kwd, file.path(SEC10_DIR, "10.5_KW_per_gene_by_diagnosis.csv"),
+              row.names = FALSE)
   }
   
   # Flush any orphaned PDF devices (e.g. from earlier ggsave calls)
@@ -10246,7 +10295,7 @@ if(!STEROID_READY){ message("  Skip 10.5.") } else {
   csl<-csdf %>% tidyr::pivot_longer(cols=all_of(names(csp)),names_to="EC",values_to="Score") %>%
     dplyr::filter(!is.na(Score)) %>% dplyr::mutate(EC=factor(EC,levels=CATEGORY_LEVELS))
   if("Cluster" %in% colnames(csdf)){
-    cst<-csl %>% dplyr::filter(Group=="tumor",!is.na(Cluster))
+    cst<-csl %>% dplyr::filter(Group=="tumour",!is.na(Cluster))
     if(nrow(cst)>0){
       kwc<-cst %>% dplyr::group_by(EC) %>% dplyr::summarise(
         kp=tryCatch(kruskal.test(Score~Cluster)$p.value,error=function(e)NA_real_),.groups="drop") %>%
@@ -10312,7 +10361,7 @@ if(!STEROID_READY){ message("  Skip 10.5.") } else {
 # ============================================================================
 message("\n---- 10.6 Dunn tests ----")
 if(!STEROID_READY){ message("  Skip 10.6.") } else {
-  ste<-steroid_long %>% dplyr::filter(Group=="tumor") %>%
+  ste<-steroid_long %>% dplyr::filter(Group=="tumour") %>%
     dplyr::left_join(pheno_t %>% dplyr::select(.sample_id,Cluster_CCP),by=c("Sample"=".sample_id")) %>%
     dplyr::filter(!is.na(Cluster_CCP))
   dunn_res<-list()
@@ -10367,16 +10416,16 @@ if(!STEROID_READY){ message("  Skip 10.7.") } else {
     dplyr::mutate(Module=factor(Module,levels=names(STEROID_MODULES)))
   # T vs N
   mtn<-ml %>% dplyr::group_by(Module) %>% dplyr::summarise(
-    delta=mean(Score[Group=="tumor"],na.rm=TRUE)-mean(Score[Group=="control"],na.rm=TRUE),
-    wp=tryCatch(wilcox.test(Score[Group=="tumor"],Score[Group=="control"])$p.value,error=function(e)NA_real_),
+    delta=mean(Score[Group=="tumour"],na.rm=TRUE)-mean(Score[Group=="control"],na.rm=TRUE),
+    wp=tryCatch(wilcox.test(Score[Group=="tumour"],Score[Group=="control"])$p.value,error=function(e)NA_real_),
     .groups="drop") %>% dplyr::mutate(ss=dplyr::case_when(wp<0.001~"***",wp<0.01~"**",wp<0.05~"*",wp<0.1~"+",TRUE~""))
   show_plot(ggplot(mtn,aes(x=delta,y=reorder(Module,delta),fill=Module))+geom_col(alpha=0.8)+
               scale_fill_manual(values=module_cols,guide="none")+
               geom_text(aes(label=ss),hjust=ifelse(mtn$delta>0,-0.3,1.3),size=4)+
               geom_vline(xintercept=0)+theme_minimal()+
-              labs(title="Pathway modules: Tumor vs Control",x="Score difference (tumour - control)",y=""))
+              labs(title="Pathway modules: tumour vs control",x="Score difference (tumour - control)",y=""))
   # Per cluster
-  mt<-ml %>% dplyr::filter(Group=="tumor",!is.na(Cluster))
+  mt<-ml %>% dplyr::filter(Group=="tumour",!is.na(Cluster))
   if(nrow(mt)>0){
     kwm<-mt %>% dplyr::group_by(Module) %>% dplyr::summarise(
       kp=tryCatch(kruskal.test(Score~Cluster)$p.value,error=function(e)NA_real_),.groups="drop") %>%
@@ -10488,7 +10537,7 @@ for (mod in names(module_log2_scores)) {
   scores <- module_log2_scores[[mod]]
   
   normal_ids <- pheno_a$.sample_id[pheno_a$Group == "control"]
-  tumor_ids  <- pheno_a$.sample_id[pheno_a$Group == "tumor"]
+  tumor_ids  <- pheno_a$.sample_id[pheno_a$Group == "tumour"]
   
   vals_N <- scores[normal_ids]
   vals_T <- scores[tumor_ids]
@@ -10538,8 +10587,8 @@ for (mod in names(module_log2_scores)) {
     log2FC          = round(log2FC, 3),
     FC_linear       = round(FC_linear, 3),
     Direction       = dplyr::case_when(
-      log2FC >  0.1 ~ "Up in tumor",
-      log2FC < -0.1 ~ "Down in tumor",
+      log2FC >  0.1 ~ "Up in tumour",
+      log2FC < -0.1 ~ "Down in tumour",
       TRUE          ~ "Unchanged"
     ),
     P_Wilcoxon      = p_wilcox,
@@ -10562,7 +10611,7 @@ write.csv(module_TvN_df,
           file.path(SEC10_DIR, "10.7b_module_TvN_FC_pvalues.csv"),
           row.names = FALSE)
 
-message("\n=== Module-level Tumor vs Control ===")
+message("\n=== Module-level tumour vs control ===")
 show_plot(as.data.frame(module_TvN_df %>%
                           dplyr::select(Module, N_genes_detected, log2FC, FC_linear, Direction,
                                         P_Wilcoxon, P_Wilcoxon_adj, Significant_BH, Cohens_d)))
@@ -10589,14 +10638,14 @@ show_plot(
     geom_text(aes(label = paste0(sig_star, " (", N_genes_detected, "g)")),
               hjust = ifelse(module_TvN_df$log2FC > 0, -0.05, 1.05),
               size = 3.5) +
-    scale_fill_manual(values = c("Up in tumor" = "firebrick",
-                                 "Down in tumor" = "steelblue",
+    scale_fill_manual(values = c("Up in tumour" = "firebrick",
+                                 "Down in tumour" = "steelblue",
                                  "Unchanged" = "grey60")) +
     geom_vline(xintercept = 0, linewidth = 0.5) +
     theme_minimal() +
-    labs(title = "Pathway module fold-change: Tumor vs Control",
+    labs(title = "Pathway module fold-change: tumour vs control",
          subtitle = "BH-adjusted Wilcoxon: *** <0.001, ** <0.01, * <0.05, + <0.1  |  (Ng = detected proteins)",
-         x = "log2 fold-change (Tumor - Control)",
+         x = "log2 fold-change (tumour - control)",
          y = "",
          fill = "") +
     theme(legend.position = "top",
@@ -10608,7 +10657,7 @@ show_plot(
 # ---- 10.7b.3  Per-cluster module scores: KW + pairwise post-hoc ----
 # ============================================================================
 
-message("\n=== Module scores per cluster (tumor-only) ===")
+message("\n=== Module scores per cluster (tumour-only) ===")
 
 # Build module score matrix for tumor samples
 tumor_ids_10 <- pheno_t$.sample_id
@@ -10853,7 +10902,7 @@ show_plot(as.data.frame(combined_module_summary))
 
 message("\n---- 10.7b complete ----")
 message("Key outputs:")
-message("  10.7b_module_TvN_FC_pvalues.csv       — Tumor vs Control FC + p per module")
+message("  10.7b_module_TvN_FC_pvalues.csv       — Tumour vs Control FC + p per module")
 message("  10.7b_module_cluster_KW.csv            — Kruskal-Wallis per cluster")
 message("  10.7b_module_cluster_Dunn.csv          — Pairwise Dunn post-hoc (clusters)")
 message("  10.7b_module_diagnosis_FC_pvalues.csv  — ACC/ACA/ACX FC + pairwise p")
@@ -10881,7 +10930,7 @@ if(!STEROID_READY){ message("  Skip 10.8.") } else {
                 geom_jitter(width=0.12,size=1.5,alpha=0.6)+scale_color_manual(values=GROUP_COLORS_TN)+
                 facet_wrap(~Ratio_name,scales="free_y",ncol=3)+theme_minimal()+
                 labs(title="Protein ratios: tumour vs control (incl. Wudy 2025-derived)",y="log2 ratio")+theme(legend.position="none"))
-    rt<-ratio_long %>% dplyr::filter(Group=="tumor",!is.na(Cluster))
+    rt<-ratio_long %>% dplyr::filter(Group=="tumour",!is.na(Cluster))
     if(nrow(rt)>0) show_plot(ggplot(rt,aes(x=Cluster,y=Ratio,fill=Cluster))+geom_violin(alpha=0.4)+
                                geom_jitter(width=0.15,size=1.3,alpha=0.6)+facet_wrap(~Ratio_name,scales="free_y",ncol=3)+
                                scale_fill_manual(values=cluster_pal)+theme_minimal()+
@@ -11013,7 +11062,7 @@ if(!STEROID_READY){
     # -----------------------------
     # 10.9.3 Cluster-level plots by axis
     # -----------------------------
-    idt <- idl %>% dplyr::filter(Group == "tumor", !is.na(Cluster))
+    idt <- idl %>% dplyr::filter(Group == "tumour", !is.na(Cluster))
     
     if(nrow(idt) > 0){
       if(length(zonation_sigs) >= 1){
@@ -11050,7 +11099,7 @@ if(!STEROID_READY){
     # -----------------------------
     if("Dx3" %in% colnames(iddf)){
       dx_id <- idl %>%
-        dplyr::filter(Group == "tumor", !is.na(Dx3)) %>%
+        dplyr::filter(Group == "tumour", !is.na(Dx3)) %>%
         dplyr::group_by(Dx3, Axis, Signature) %>%
         dplyr::summarise(
           mean_score = mean(Score, na.rm = TRUE),
@@ -11086,7 +11135,7 @@ if(!STEROID_READY){
       }
       
       # Cluster test, tumor only
-      df_t <- iddf %>% dplyr::filter(Group == "tumor", !is.na(Cluster), !is.na(.data[[sig]]))
+      df_t <- iddf %>% dplyr::filter(Group == "tumour", !is.na(Cluster), !is.na(.data[[sig]]))
       if(nrow(df_t) > 0 && dplyr::n_distinct(df_t$Cluster) >= 2){
         p_kw <- tryCatch(kruskal.test(df_t[[sig]] ~ df_t$Cluster)$p.value, error = function(e) NA_real_)
       } else {
@@ -11150,12 +11199,12 @@ if(!STEROID_READY){
       if(nrow(zrf_df) >= 4){
         cor_all   <- tryCatch(cor.test(zrf_df$ZR_score, zrf_df$Fetal_score, method = "spearman"), error = function(e) NULL)
         cor_tumor <- tryCatch({
-          zrf_t <- zrf_df %>% dplyr::filter(Group == "tumor")
+          zrf_t <- zrf_df %>% dplyr::filter(Group == "tumour")
           if(nrow(zrf_t) >= 4) cor.test(zrf_t$ZR_score, zrf_t$Fetal_score, method = "spearman") else NULL
         }, error = function(e) NULL)
         
         zr_fetal_summary <- tibble::tibble(
-          Comparison = c("All_samples","Tumor_only"),
+          Comparison = c("All_samples","Tumour_only"),
           rho = c(if(!is.null(cor_all)) unname(cor_all$estimate) else NA_real_,
                   if(!is.null(cor_tumor)) unname(cor_tumor$estimate) else NA_real_),
           p = c(if(!is.null(cor_all)) cor_all$p.value else NA_real_,
@@ -11255,11 +11304,11 @@ if(!STEROID_READY){ message("  Skip 10.10.") } else {
     show_plot(ggplot(hsd_long,aes(x=Group,y=Abundance,color=Group))+geom_violin(fill=NA,alpha=0.5)+
                 geom_jitter(width=0.12,size=2,alpha=0.7)+scale_color_manual(values=GROUP_COLORS_TN)+
                 facet_wrap(~Gene,scales="free_y",ncol=4)+theme_minimal()+
-                labs(title="3bHSD isoforms & lyase pathway: Tumor vs Control\n(Wudy 2025: low 3bHSD + high 17,20-lyase = Delta5-steroid block)",
+                labs(title="3bHSD isoforms & lyase pathway: Tumour vs Control\n(Wudy 2025: low 3bHSD + high 17,20-lyase = Delta5-steroid block)",
                      x="",y="log2 abundance")+theme(legend.position="none"))
     
     # Per cluster (tumor)
-    hsd_t <- hsd_long %>% dplyr::filter(Group=="tumor") %>%
+    hsd_t <- hsd_long %>% dplyr::filter(Group=="tumour") %>%
       dplyr::left_join(pheno_t %>% dplyr::select(.sample_id,Cluster_CCP,Dx3),by=c("Sample"=".sample_id"))
     if(nrow(hsd_t)>0 && "Cluster_CCP" %in% colnames(hsd_t)){
       show_plot(ggplot(hsd_t,aes(x=Cluster_CCP,y=Abundance,fill=Cluster_CCP))+
@@ -11267,7 +11316,7 @@ if(!STEROID_READY){ message("  Skip 10.10.") } else {
                   scale_fill_manual(values=cluster_pal)+
                   scale_shape_manual(values=c(ACA=16,ACX=17,ACC=15,Other=3),na.value=4)+
                   facet_wrap(~Gene,scales="free_y",ncol=4)+theme_minimal()+
-                  labs(title="3bHSD isoforms per cluster (shape=Dx)\n(SAW review: no per-cluster HSD3B2 difference; the HSD3B2 drop driving Delta5 routing is a tumor-vs-control effect, not cluster-specific)",
+                  labs(title="3bHSD isoforms per cluster (shape=Dx)\n(SAW review: no per-cluster HSD3B2 difference; the HSD3B2 drop driving Delta5 routing is a tumour-vs-control effect, not cluster-specific)",
                        x="",y="log2 abundance")+theme(legend.position="bottom"))
     }
     
@@ -11314,7 +11363,7 @@ if(!STEROID_READY){ message("  Skip 10.11.") } else {
     
     # Per Dx3 (ACC vs ACA) -- the key Wudy test
     if(exists("pheno_t")&&"Dx3" %in% colnames(pheno_t)){
-      ths_dx <- ths_long %>% dplyr::filter(Group=="tumor") %>%
+      ths_dx <- ths_long %>% dplyr::filter(Group=="tumour") %>%
         dplyr::left_join(pheno_t %>% dplyr::select(.sample_id,Dx3),by=c("Sample"=".sample_id")) %>%
         dplyr::filter(!is.na(Dx3))
       if(nrow(ths_dx)>0){
@@ -11349,7 +11398,7 @@ if(!STEROID_READY){ message("  Skip 10.11.") } else {
       fdx1_vals<-as.numeric(hm_steroid["FDX1",tumor_cols_10])
       cyp11b1_vals<-as.numeric(hm_steroid["CYP11B1",tumor_cols_10])
       cor_test<-cor.test(fdx1_vals,cyp11b1_vals,method="spearman")
-      message("  FDX1 vs CYP11B1 (tumor): rho=",round(cor_test$estimate,3)," p=",signif(cor_test$p.value,3))
+      message("  FDX1 vs CYP11B1 (tumour): rho=",round(cor_test$estimate,3)," p=",signif(cor_test$p.value,3))
       # If NOT correlated: block is primary (CYP11B1 itself)
       # If correlated: could be secondary (electron transfer chain)
     }
@@ -11367,6 +11416,27 @@ if(!STEROID_READY){ message("  Skip 10.11.") } else {
 # Loaders, PATH_METAB_* / METAB_* configuration and .transform_metab() were
 # removed together with 10.13-10.16. The readr / stringr / purrr / broom
 # packages they pulled in are no longer loaded here.
+
+# ---------------------------------------------------------------------------
+# Score sets for 10.12
+# ---------------------------------------------------------------------------
+# Restored 2026-10-02. These were defined in a block that also held the
+# matched-metabolomics helpers, and were removed with it when Part C was
+# deleted. They are proteome-only and are used by 10.12 alone, so they belong
+# here. (PRIMARY_HYPOTHESES, defined alongside them, mapped proteome scores
+# onto urine scores and was correctly removed with Part C.)
+#
+# Each set is a biologically constrained group of panel proteins; 10.12 scores
+# a sample as the mean z-score of the detected members, so sets need not be
+# mutually exclusive and membership is not required to be complete.
+PROTEOME_SCORE_SETS <- list(
+  Cholesterol_Supply    = c("HMGCR","HMGCS1","SQLE","CYP51A1","DHCR7",
+                            "LDLR","SCARB1","NPC1","STARD3"),
+  Steroidogenic_Entry   = c("STAR","TSPO","CYP11A1","FDX1","FDXR"),
+  Downstream_Completion = c("CYP17A1","CYP21A2","CYP11B1","CYP11B2","POR","CYB5A"),
+  Androgenic_Routing    = c("HSD3B2","CYP17A1","CYB5A","AKR1C3","SRD5A1"),
+  Conjugation_PhaseII   = c("SULT2A1","PAPSS2","STS","COMT")
+)
 
 # ============================================================================
 # ---- 10.12 Proteome-derived rewiring scores ----
@@ -11428,7 +11498,7 @@ if (!STEROID_READY) {
     annotation_col = ann_scores_10_12,
     annotation_colors = list(Cluster_CCP = cluster_pal, Dx3 = dx_pal),
     clustering_method = "ward.D2",
-    main = "Proteome-derived rewiring scores (tumors)",
+    main = "Proteome-derived rewiring scores (tumours)",
     fontsize_row = 9,
     fontsize_col = 6
   )
@@ -11696,7 +11766,7 @@ if (!STEROID_READY) {
   
   gn <- layout_df$Gene
   edges_N <- extract_edges(corN, gn, EDGE_THR, layout_df) %>% dplyr::mutate(Condition = "Control")
-  edges_T <- extract_edges(corT, gn, EDGE_THR, layout_df) %>% dplyr::mutate(Condition = "All Tumors")
+  edges_T <- extract_edges(corT, gn, EDGE_THR, layout_df) %>% dplyr::mutate(Condition = "All tumours")
   
   edges_cl_list <- list()
   for (cl in names(cor_cluster)) {
@@ -11713,7 +11783,7 @@ if (!STEROID_READY) {
   }
   all_edges <- dplyr::bind_rows(edges_N, edges_T, cluster_edges_combined)
   
-  message("  Edges: Control=", nrow(edges_N), "  Tumor=", nrow(edges_T),
+  message("  Edges: Control=", nrow(edges_N), "  Tumour=", nrow(edges_T),
           "  ", paste(names(cor_cluster), sapply(edges_cl_list, nrow), sep = "=", collapse = "  "))
   
   # ---- 10.12b.5  Classify edges: gained, lost, maintained ----
@@ -11727,7 +11797,7 @@ if (!STEROID_READY) {
   
   gain_loss_summary <- list()
   
-  for (cond_name in c("All Tumors", names(cor_cluster))) {
+  for (cond_name in c("All tumours", names(cor_cluster))) {
     cond_edges <- all_edges %>% dplyr::filter(Condition == cond_name)
     cond_keys  <- make_edge_key(cond_edges)
     
@@ -11880,7 +11950,7 @@ if (!STEROID_READY) {
   # All tumors vs control
   p_tumor <- plot_steroid_network(
     edges_T, backbone, layout_df,
-    condition_label = paste0("All Tumors (n=", length(tumor_cols_10), ")"),
+    condition_label = paste0("All Tumours (n=", length(tumor_cols_10), ")"),
     normal_edge_df = edges_N,
     node_means = mean_z_T,
     title_color = "red"
@@ -11891,7 +11961,7 @@ if (!STEROID_READY) {
     gridExtra::grid.arrange(
       p_normal, p_tumor, ncol = 2,
       top = grid::textGrob(
-        "Steroidogenesis co-abundance network: Control vs Tumor",
+        "Steroidogenesis co-abundance network: control vs tumour",
         gp = grid::gpar(fontsize = 14, fontface = "bold"))
     )
   )
@@ -11940,8 +12010,8 @@ if (!STEROID_READY) {
     
     backbone_concordance <- list()
     
-    conditions <- c("Control", "All Tumors", names(cor_cluster))
-    cor_matrices <- c(list(Control = corN, `All Tumors` = corT), cor_cluster)
+    conditions <- c("Control", "All tumours", names(cor_cluster))
+    cor_matrices <- c(list(Control = corN, `All tumours` = corT), cor_cluster)
     
     for (cond in conditions) {
       cm <- cor_matrices[[cond]]
@@ -12019,7 +12089,7 @@ if (!STEROID_READY) {
         geom_text(aes(label = paste0(n_concordant, "/", n_interactions)),
                   vjust = -0.5, size = 3.5) +
         scale_fill_manual(
-          values = c(Control = "blue", `All Tumors` = "red",
+          values = c(Control = "blue", `All tumours` = "red",
                      setNames(cluster_pal[names(cluster_pal) %in% conditions],
                               names(cluster_pal)[names(cluster_pal) %in% conditions])),
           guide = "none") +
@@ -12143,7 +12213,7 @@ if (!STEROID_READY) {
   
   # Compute for all tumors and per cluster
   delta_T <- compute_delta_edges(corT, corN, gn, layout_df) %>%
-    dplyr::mutate(Condition = "All Tumors")
+    dplyr::mutate(Condition = "All tumours")
   
   delta_cl_list <- list()
   for (cl in names(cor_cluster)) {
@@ -12159,7 +12229,7 @@ if (!STEROID_READY) {
             row.names = FALSE)
   
   message("  Differential edges (|delta rho| >= ", DELTA_RHO_THR, "):")
-  message("    All Tumors: ", nrow(delta_T))
+  message("    All Tumours: ", nrow(delta_T))
   for (cl in names(delta_cl_list))
     message("    ", cl, ": ", nrow(delta_cl_list[[cl]]))
   
@@ -12300,7 +12370,7 @@ if (!STEROID_READY) {
   # All Tumors vs Control
   p_diff_tumor <- plot_diff_network(
     delta_T, backbone, corT, layout_df,
-    condition_label = paste0("All Tumors vs Control  (n=", length(tumor_cols_10), ")"),
+    condition_label = paste0("All Tumours vs Control  (n=", length(tumor_cols_10), ")"),
     node_means = mean_z_T,
     title_color = "red"
   )
@@ -12377,7 +12447,7 @@ if (!STEROID_READY) {
       ggplot(hub_long, aes(x = n_diff_edges, y = Gene, fill = Condition)) +
         geom_col(alpha = 0.8, position = "stack") +
         scale_fill_manual(
-          values = c(`All Tumors` = "grey40",
+          values = c(`All tumours` = "grey40",
                      setNames(cluster_pal[names(cluster_pal)],
                               names(cluster_pal)))) +
         theme_minimal() +
@@ -12397,7 +12467,7 @@ if (!STEROID_READY) {
   change_breakdown <- delta_all %>%
     dplyr::count(Condition, Change) %>%
     dplyr::mutate(Condition = factor(Condition,
-                                     levels = c("All Tumors", names(cor_cluster))))
+                                     levels = c("All tumours", names(cor_cluster))))
   
   if (nrow(change_breakdown) > 0) {
     show_plot(
@@ -12978,7 +13048,7 @@ if (!"Dx3" %in% colnames(pheno_t)) {
       dplyr::filter(is.finite(eps2)) %>%
       dplyr::mutate(Factor = dplyr::recode(Factor,
                                            Subtype = "Histological subtype\n(ACA/ACX/ACC)",
-                                           TumorVsControl = "Tumor vs control",
+                                           TumorVsControl = "Tumour vs control",
                                            Cluster = "Proteomic cluster"))
     
     eff_summary <- eff_long %>%
@@ -13027,7 +13097,7 @@ if (!"Dx3" %in% colnames(pheno_t)) {
         if (!is.null(perm_dx)) {
           r2 <- perm_dx$R2[1]; pv <- perm_dx$`Pr(>F)`[1]
           message("  Subtype:  R2 = ", signif(r2, 3), ", p = ", signif(pv, 3),
-                  "  (", nrow(dx_cc), " proteins, ", ncol(dx_cc), " tumors)")
+                  "  (", nrow(dx_cc), " proteins, ", ncol(dx_cc), " tumours)")
           message("  -> subtype explains ", round(100 * r2, 1),
                   "% of the variance in the steroid panel")
         }
@@ -13140,7 +13210,7 @@ if (!"Dx3" %in% colnames(pheno_t)) {
     pct_diff  <- 100 * mean(dx_tost$Verdict == "Different",  na.rm = TRUE)
     pct_inc   <- 100 * mean(dx_tost$Verdict == "Inconclusive", na.rm = TRUE)
     med_sub   <- eff_summary$median_eps2[grepl("subtype", eff_summary$Factor)]
-    med_tc    <- eff_summary$median_eps2[grepl("Tumor",   eff_summary$Factor)]
+    med_tc    <- eff_summary$median_eps2[grepl("Tumour",   eff_summary$Factor)]
     
     message("  PRIMARY - is there a difference?")
     message("   1. Per protein    : ", n_sig_dx, "/", nrow(dx_omni),
@@ -13161,7 +13231,7 @@ if (!"Dx3" %in% colnames(pheno_t)) {
             round(2^median(mde_tbl$median_MDE, na.rm = TRUE), 1), "-fold)")
     if (length(med_sub) && length(med_tc))
       message("   median eps2: subtype ", signif(med_sub, 3),
-              " vs tumor-vs-control ", signif(med_tc, 3),
+              " vs tumour-vs-control ", signif(med_tc, 3),
               "  (ratio ", signif(med_sub / max(med_tc, 1e-9), 2), ")")
     message("")
     message("  SECONDARY - equivalence (underpowered at this n):")
@@ -13288,7 +13358,7 @@ if(!STEROID_READY){ message("  Skip 10.19.") } else if(
   sig_cols_1019 <- intersect(names(identity_scores), colnames(iddf))
   zl <- iddf %>% tidyr::pivot_longer(cols = dplyr::all_of(sig_cols_1019),
                                      names_to = "Sig", values_to = "Score")
-  zt <- zl %>% dplyr::filter(Group == "tumor", !is.na(Cluster))
+  zt <- zl %>% dplyr::filter(Group == "tumour", !is.na(Cluster))
   if(nrow(zt) > 0) show_plot(ggplot(zt, aes(x = Cluster, y = Score, fill = Cluster)) +
                                geom_violin(alpha = 0.4) +
                                geom_jitter(width = 0.15, size = 1.3, alpha = 0.6) +
@@ -13318,7 +13388,7 @@ if(!STEROID_READY){ message("  Skip 10.20.") } else {
     ofr<-odf %>% dplyr::count(Sample,Cluster,sort=TRUE)
     show_plot(ggplot(ofr,aes(x=reorder(Sample,n),y=n,fill=Cluster))+geom_col(alpha=0.8)+coord_flip()+
                 scale_fill_manual(values=cluster_pal)+theme_minimal()+
-                labs(title="Outlier frequency per tumor",x="",y="# outlier proteins"))}
+                labs(title="Outlier frequency per tumour",x="",y="# outlier proteins"))}
 } # end 10.20
 
 
@@ -13345,8 +13415,8 @@ if(!STEROID_READY){ message("  Skip 10.21.") } else {
         Feature = Module,
         Evidence = paste0("delta(tumour - control)=", round(delta, 2), ", p=", signif(wp, 3)),
         Interpretation = dplyr::case_when(
-          delta > 0 ~ "Relative enrichment in tumors",
-          delta < 0 ~ "Relative depletion in tumors",
+          delta > 0 ~ "Relative enrichment in tumours",
+          delta < 0 ~ "Relative depletion in tumours",
           TRUE ~ "No direction"
         )
       )
@@ -13374,7 +13444,7 @@ if(!STEROID_READY){ message("  Skip 10.21.") } else {
   
   message("
 Working interpretation:")
-  message("  1. Proteome-derived pathway scores define steroidogenic imbalance states in tumors.")
+  message("  1. Proteome-derived pathway scores define steroidogenic imbalance states in tumours.")
   message("  5. In the manuscript, describe this as convergent evidence for rewiring rather than absolute proof.")
 } # end 10.21
 
@@ -13521,7 +13591,7 @@ pheno_t <- pheno_t %>%
   dplyr::mutate(EndoPhenotype = droplevels(EndoPhenotype))
 
 # Summary
-message("\nEndocrine phenotype distribution (tumor samples):")
+message("\nEndocrine phenotype distribution (tumour samples):")
 show_plot(table(pheno_t$EndoPhenotype, useNA = "ifany"))
 
 # Samples with both phenotype AND steroid enzyme data
@@ -13540,12 +13610,17 @@ if (n_endo < 10) {
 
 # Colour palette for endocrine phenotypes — built dynamically from actual levels
 # to avoid pheatmap annotation_colors mismatch errors.
+# Deliberately distinct from cluster_pal. The clusters use Set2, a pastel
+# palette of teal / salmon / periwinkle / pink; the previous phenotype palette
+# was Set1, which shares those hue families and made phenotype panels easy to
+# mistake for cluster panels. These are dark and saturated instead, with a
+# neutral grey for the non-functional group.
 ENDO_PAL_FULL <- c(
-  "Non-functional"  = "#377EB8",
-  "Virilization"    = "#FF7F00",
-  "Cushing"         = "#4DAF4A",
-  "Cushing syndrome" = "#4DAF4A",
-  "Combined"        = "#984EA3"
+  "Non-functional"   = "#4D4D4D",   # dark grey
+  "Virilization"     = "#B2182B",   # dark red
+  "Cushing"          = "#2166AC",   # dark blue
+  "Cushing syndrome" = "#2166AC",
+  "Combined"         = "#762A83"    # dark purple
 )
 # Keep only colours for levels that actually exist in the data
 actual_levels <- levels(pheno_t$EndoPhenotype)
@@ -14082,8 +14157,10 @@ if (length(top_enz) > 0) {
     dplyr::mutate(Enzyme = sub("^z_", "", Enzyme))
   
   enz_long <- enz_long %>%
-    dplyr::left_join(enz_kw %>% dplyr::select(Enzyme, KW_p), by = "Enzyme") %>%
-    # BH-adjusted P, matching every other figure panel
+    # KW_padj must be carried through the join: the label below uses it, and
+    # selecting only KW_p here was what made it unavailable.
+    dplyr::left_join(enz_kw %>% dplyr::select(Enzyme, KW_p, KW_padj),
+                     by = "Enzyme") %>%
     dplyr::left_join(detection_df %>% dplyr::select(Gene, Status),
                      by = c("Enzyme" = "Gene")) %>%
     dplyr::mutate(tier_mark = dplyr::case_when(Status == "Liberal only" ~ "*",
@@ -14510,6 +14587,7 @@ if (!all(is.na(loocv_probs_rf))) {
         if (is.null(r)) return(NULL)
         a <- tryCatch(as.numeric(pROC::auc(r)), error = function(e) NA_real_)
         data.frame(Phenotype = paste0(nm, " (AUC=", signif(a, 2), ")"),
+                   PhenotypeRaw = nm,
                    Specificity = rev(r$specificities),
                    Sensitivity = rev(r$sensitivities))
       }))
@@ -14521,6 +14599,15 @@ if (!all(is.na(loocv_probs_rf))) {
                         colour = "grey60") +
             geom_step(linewidth = 0.8) +
             coord_equal() +
+            # Remap ENDO_PAL onto the AUC-suffixed legend labels, so the ROC
+            # curves use the same phenotype colours as every other panel.
+            scale_colour_manual(
+              values = setNames(
+                unname(ENDO_PAL[match(unique(roc_df_all$PhenotypeRaw),
+                                      names(ENDO_PAL))]),
+                unique(roc_df_all$Phenotype)[match(unique(roc_df_all$PhenotypeRaw),
+                                                   unique(roc_df_all$PhenotypeRaw))]),
+              na.value = "grey50") +
             theme_minimal() +
             labs(title = "ROC curves: endocrine phenotype prediction (RF, LOO-CV)",
                  x = "1 - specificity", y = "Sensitivity", colour = NULL))
@@ -14674,7 +14761,7 @@ if (length(phenotype_cor_list) >= 2) {
       fontsize_number = 6,
       fontsize_row = 8,
       fontsize_col = 8,
-      main = paste0("Enzyme co-regulation: ", pheno, " tumors (n=",
+      main = paste0("Enzyme co-regulation: ", pheno, " tumours (n=",
                     sum(endo_feat$EndoPhenotype == pheno, na.rm = TRUE), ")")
     )
   }
@@ -14838,7 +14925,7 @@ if (all(c("Androgen_classic", "Cortisol_completion") %in% colnames(endo_feat))) 
       scale_color_manual(values = ENDO_PAL) +
       theme_minimal() +
       labs(title = "Signature concordance vs androgen axis",
-           subtitle = "Do tumors that best reproduce the ACT signature have the strongest androgen programme?",
+           subtitle = "Do tumours that best reproduce the ACT signature have the strongest androgen programme?",
            x = "Weighted concordance to expert ACT signature",
            y = "Androgen classic axis (mean z)", color = "Phenotype")
   )
@@ -14908,10 +14995,10 @@ if ("CYP11B1" %in% ths_enzymes) {
   if ("Substrate_pressure" %in% colnames(ths_df)) {
     sp_test <- tryCatch(wilcox.test(Substrate_pressure ~ Group, data = ths_df)$p.value,
                         error = function(e) NA_real_)
-    sp_tumor <- mean(ths_df$Substrate_pressure[ths_df$Group == "tumor"], na.rm = TRUE)
+    sp_tumor <- mean(ths_df$Substrate_pressure[ths_df$Group == "tumour"], na.rm = TRUE)
     sp_normal <- mean(ths_df$Substrate_pressure[ths_df$Group == "control"], na.rm = TRUE)
     message("\nHypothesis A (substrate pressure = upstream supply − CYP11B1):")
-    message("  Tumor mean = ", round(sp_tumor, 3), " | Control mean = ", round(sp_normal, 3),
+    message("  Tumour mean = ", round(sp_tumor, 3), " | Control mean = ", round(sp_normal, 3),
             " | Wilcoxon p = ", signif(sp_test, 4))
     message("  ", if (is.finite(sp_test) && sp_test < 0.05 && sp_tumor > sp_normal)
       "SUPPORTED: upstream supply outpaces CYP11B1 despite ↑CYP11B1." else
@@ -14933,11 +15020,11 @@ if ("CYP11B1" %in% ths_enzymes) {
   if ("CYP11B1_vs_donors" %in% colnames(ths_df)) {
     ed_test <- tryCatch(wilcox.test(CYP11B1_vs_donors ~ Group, data = ths_df)$p.value,
                         error = function(e) NA_real_)
-    ed_tumor <- mean(ths_df$CYP11B1_vs_donors[ths_df$Group == "tumor"], na.rm = TRUE)
+    ed_tumor <- mean(ths_df$CYP11B1_vs_donors[ths_df$Group == "tumour"], na.rm = TRUE)
     message("\nHypothesis B (CYP11B1 − mitochondrial donors FDX1/FDXR):")
-    message("  Tumor mean = ", round(ed_tumor, 3), " | Wilcoxon p = ", signif(ed_test, 4))
+    message("  Tumour mean = ", round(ed_tumor, 3), " | Wilcoxon p = ", signif(ed_test, 4))
     message("  ", if (is.finite(ed_test) && ed_test < 0.05 && ed_tumor > 0)
-      "SUPPORTED: CYP11B1 exceeds its electron-donor supply in tumors." else
+      "SUPPORTED: CYP11B1 exceeds its electron-donor supply in tumours." else
         "NOT clearly supported: donors scale with (or exceed) CYP11B1.")
     show_plot(
       ggplot(ths_df %>% dplyr::filter(!is.na(Group)),
@@ -14952,14 +15039,12 @@ if ("CYP11B1" %in% ths_enzymes) {
     )
   }
   
-  # (The matched-urine THS correlation was removed with 10.13-10.16; the
-  #  substrate-pressure and electron-donor tests below are unaffected.)
-  
-  if (!ths_metab_found) {
-    message("\nNo matched THS/11-deoxycortisol metabolite column available.")
-    message("  → THS gap assessed from protein structure only (Hypotheses A/B).")
-    message("  → If urine metabolomics is loaded (10.13), this will auto-correlate.")
-  }
+  # The matched-urine THS correlation was removed together with Part C
+  # (10.13-10.16), which also defined ths_metab_found; the message block that
+  # used it has been removed with it. The substrate-pressure and electron-donor
+  # tests above are protein-only and unaffected.
+  message("\nTHS gap assessed from protein structure only (Hypotheses A and B):")
+  message("  no matched urine metabolite is available in this analysis.")
   message("\nInterpretation: if neither substrate pressure nor donor limitation is")
   message("supported, elevated 11-deoxycortisol/THS is best explained as ACTIVITY-level /")
   message("post-translational regulation of CYP11B1 not captured by abundance proteomics —")
@@ -15118,13 +15203,13 @@ if (!STEROID_READY) { message("  Skip 10.24-10.31.") } else {
   L_samples   <- intersect(pheno_a$.sample_id, colnames(L))
   L           <- L[, L_samples, drop = FALSE]
   grp_L       <- pheno_a$Group[match(L_samples, pheno_a$.sample_id)]
-  is_tum_L    <- grp_L == "tumor"
+  is_tum_L    <- grp_L == "tumour"
   is_norm_L   <- grp_L == "control"
   tum_ids_fig <- L_samples[is_tum_L]
   nrm_ids_fig <- L_samples[is_norm_L]
   
   message("Figure engine ready: ", nrow(L), " enzymes x ", ncol(L), " samples (",
-          sum(is_norm_L), " control / ", sum(is_tum_L), " tumor), log2 scale.")
+          sum(is_norm_L), " control / ", sum(is_tum_L), " tumour), log2 scale.")
   
   # Sample-level covariates, reused by every figure
   covar_fig <- tibble::tibble(Sample = L_samples, Group = grp_L) %>%
@@ -15372,7 +15457,7 @@ if (!STEROID_READY) { message("  Skip 10.24-10.31.") } else {
     a  <- auc_of(v, is_tum_L)
     
     # cluster / diagnosis / phenotype, tumors only
-    sub <- covar_fig %>% dplyr::mutate(val = v) %>% dplyr::filter(Group == "tumor")
+    sub <- covar_fig %>% dplyr::mutate(val = v) %>% dplyr::filter(Group == "tumour")
     kw_cl <- if (dplyr::n_distinct(stats::na.omit(sub$Cluster_CCP)) >= 2)
       tryCatch(kruskal.test(val ~ Cluster_CCP, data = sub %>%
                               dplyr::filter(!is.na(Cluster_CCP)))$p.value,
@@ -15520,6 +15605,63 @@ if (!STEROID_READY) { message("  Skip 10.24-10.31.") } else {
   message("\n", strrep("=", 62))
   message("  coverage and global remodelling")
   message(strrep("=", 62))
+  
+  
+  # ---- strat_panels(): diagnosis- and cluster-stratified versions of a panel --
+  # Figures 3-5 show each protein or index as tumour versus control. These two
+  # companions re-draw the same quantity across histological diagnosis and across
+  # proteomic cluster, so that a change can be attributed to - or excluded from -
+  # histology and proteomic subgroup. Tumours only, since neither grouping is
+  # defined for control tissue; the control median is drawn as a reference line.
+  #   df   : long data frame with Sample, a value column and a facet column
+  #   valc : name of the value column      facet: name of the facet column
+  strat_panels <- function(df, valc, facet, title, ylab = NULL, ncol = NULL) {
+    if (!all(c("Sample", valc, facet) %in% colnames(df))) return(invisible(NULL))
+    d <- df %>% dplyr::left_join(covar_fig, by = "Sample", suffix = c("", ".cv"))
+    grp <- if ("Group" %in% colnames(d)) d$Group else d$Group.cv
+    ref <- d[grp == "control", , drop = FALSE] %>%
+      dplyr::group_by(.data[[facet]]) %>%
+      dplyr::summarise(ctrl = median(.data[[valc]], na.rm = TRUE), .groups = "drop")
+    tum <- d[grp == "tumour", , drop = FALSE]
+    if (nrow(tum) < 6) return(invisible(NULL))
+    
+    for (sv in c("Dx3", "Cluster_CCP")) {
+      if (!sv %in% colnames(tum)) next
+      s <- tum %>% dplyr::filter(!is.na(.data[[sv]])) %>%
+        dplyr::mutate(.g = droplevels(factor(.data[[sv]])))
+      if (dplyr::n_distinct(s$.g) < 2) next
+      lab <- s %>% dplyr::group_by(.data[[facet]]) %>%
+        dplyr::summarise(p = tryCatch(kruskal.test(.data[[valc]] ~ .g)$p.value,
+                                      error = function(e) NA_real_), .groups = "drop") %>%
+        dplyr::mutate(padj = p.adjust(p, "BH"))
+      s <- s %>% dplyr::left_join(lab, by = facet) %>%
+        dplyr::mutate(.fl = paste0(.data[[facet]], "\n(KW BH p=", signif(padj, 2), ")"))
+      r2 <- ref %>% dplyr::left_join(lab, by = facet) %>%
+        dplyr::mutate(.fl = paste0(.data[[facet]], "\n(KW BH p=", signif(padj, 2), ")"))
+      pal <- if (sv == "Dx3") dx_pal else cluster_pal
+      ttl <- paste0(title, if (sv == "Dx3") " by histological diagnosis"
+                    else " by proteomic cluster")
+      show_plot(
+        ggplot(s, aes(x = .g, y = .data[[valc]], fill = .g)) +
+          geom_violin(alpha = 0.35, linewidth = 0.35) +
+          geom_jitter(width = 0.13, size = 1.2, alpha = 0.65) +
+          stat_summary(fun = median, geom = "crossbar", width = 0.4,
+                       linewidth = 0.35, colour = "grey25") +
+          geom_hline(data = r2, aes(yintercept = ctrl), linetype = "dashed",
+                     colour = "steelblue", linewidth = 0.45) +
+          scale_fill_manual(values = pal, drop = FALSE) +
+          facet_wrap(~ .fl, scales = "free_y", ncol = ncol) +
+          theme_minimal() +
+          labs(title = ttl,
+               subtitle = "Tumours only; dashed blue line, control median",
+               x = NULL, y = ylab %||% "log2 abundance") +
+          theme(legend.position = "none",
+                strip.text = element_text(size = 7.5, face = "bold"),
+                axis.text.x = element_text(angle = 20, hjust = 1)))
+    }
+    invisible(TRUE)
+  }
+  `%||%` <- function(a, b) if (is.null(a)) b else a
   
   # ---- 10.25a  Pathway map coloured by measured tumour-vs-control log2FC ----
   if (PATHMAP_OK) {
@@ -15704,7 +15846,7 @@ if (!STEROID_READY) { message("  Skip 10.24-10.31.") } else {
     dplyr::filter(is.finite(Supply_Index), is.finite(Entry_Index))
   ct_all <- suppressWarnings(cor.test(se_df$Supply_Index, se_df$Entry_Index,
                                       method = "spearman"))
-  ct_tum <- suppressWarnings(with(se_df %>% dplyr::filter(Group == "tumor"),
+  ct_tum <- suppressWarnings(with(se_df %>% dplyr::filter(Group == "tumour"),
                                   cor.test(Supply_Index, Entry_Index, method = "spearman")))
   
   p2d <- ggplot(se_df, aes(x = Supply_Index, y = Entry_Index, colour = Group)) +
@@ -15785,7 +15927,7 @@ if (!STEROID_READY) { message("  Skip 10.24-10.31.") } else {
   # because 10.12d asks the same question of subtype, and 10.30 found the
   # seven conclusions dissociate rather than co-varying.
   strat_long <- index_df %>%
-    dplyr::filter(Group == "tumor") %>%
+    dplyr::filter(Group == "tumour") %>%
     dplyr::select(Sample, Dx3, Cluster_CCP, Supply_Index, Entry_Index) %>%
     tidyr::pivot_longer(c(Supply_Index, Entry_Index),
                         names_to = "Index", values_to = "Score") %>%
@@ -15807,7 +15949,9 @@ if (!STEROID_READY) { message("  Skip 10.24-10.31.") } else {
       dplyr::group_by(Index) %>%
       dplyr::summarise(p = tryCatch(kruskal.test(Score ~ droplevels(Dx3))$p.value,
                                     error = function(e) NA_real_), .groups = "drop") %>%
-      dplyr::mutate(facet = paste0(Index, "  (KW p = ", signif(p, 2), ")"))
+      # BH-adjusted, matching every other facet label in the script
+      dplyr::mutate(padj = p.adjust(p, "BH"),
+                    facet = paste0(Index, "  (KW BH p = ", signif(padj, 2), ")"))
     
     p2f1 <- ggplot(strat_long %>% dplyr::filter(!is.na(Dx3)) %>%
                      dplyr::left_join(dx_lab, by = "Index"),
@@ -15837,7 +15981,9 @@ if (!STEROID_READY) { message("  Skip 10.24-10.31.") } else {
       dplyr::group_by(Index) %>%
       dplyr::summarise(p = tryCatch(kruskal.test(Score ~ droplevels(Cluster_CCP))$p.value,
                                     error = function(e) NA_real_), .groups = "drop") %>%
-      dplyr::mutate(facet = paste0(Index, "  (KW p = ", signif(p, 2), ")"))
+      # BH-adjusted, matching every other facet label in the script
+      dplyr::mutate(padj = p.adjust(p, "BH"),
+                    facet = paste0(Index, "  (KW BH p = ", signif(padj, 2), ")"))
     
     p2f2 <- ggplot(strat_long %>% dplyr::filter(!is.na(Cluster_CCP)) %>%
                      dplyr::left_join(cl_lab, by = "Index"),
@@ -15931,7 +16077,7 @@ if (!STEROID_READY) { message("  Skip 10.24-10.31.") } else {
       dplyr::left_join(covar_fig, by = "Sample") %>%
       dplyr::filter(is.finite(STAR), is.finite(CYP11A1))
     
-    ct_sc_t <- suppressWarnings(with(sc_df %>% dplyr::filter(Group == "tumor"),
+    ct_sc_t <- suppressWarnings(with(sc_df %>% dplyr::filter(Group == "tumour"),
                                      cor.test(STAR, CYP11A1, method = "spearman")))
     ct_sc_n <- suppressWarnings(with(sc_df %>% dplyr::filter(Group == "control"),
                                      cor.test(STAR, CYP11A1, method = "spearman")))
@@ -15939,7 +16085,7 @@ if (!STEROID_READY) { message("  Skip 10.24-10.31.") } else {
     if (exists("fisher_z_test"))
       p_fz_sc <- tryCatch(fisher_z_test(
         unname(ct_sc_n$estimate), unname(ct_sc_t$estimate),
-        sum(sc_df$Group == "control"), sum(sc_df$Group == "tumor")),
+        sum(sc_df$Group == "control"), sum(sc_df$Group == "tumour")),
         error = function(e) NA_real_)
     
     message("    STAR-CYP11A1 coupling: tumour rho = ",
@@ -16017,7 +16163,7 @@ if (!STEROID_READY) { message("  Skip 10.24-10.31.") } else {
       dplyr::left_join(covar_fig, by = "Sample") %>%
       dplyr::filter(is.finite(Donors), is.finite(CYP11A1))
     
-    ct_ed_e <- suppressWarnings(with(ed_e %>% dplyr::filter(Group == "tumor"),
+    ct_ed_e <- suppressWarnings(with(ed_e %>% dplyr::filter(Group == "tumour"),
                                      cor.test(Donors, CYP11A1, method = "spearman")))
     message("    CYP11A1-electron donor coupling (tumours): rho = ",
             signif(unname(ct_ed_e$estimate), 2), ", p = ",
@@ -16089,6 +16235,7 @@ if (!STEROID_READY) { message("  Skip 10.24-10.31.") } else {
     labs(x = NULL, y = expression(log[2]*" abundance")) +
     theme(legend.position = "none", strip.text = element_text(face = "bold"))
   show_plot(p3b)
+  strat_panels(b_long, "Abundance", "Gene", "Branch-point proteins")
   
   # ---- 10.27c  HSD3B2 vs CYP17A1 per-sample scatter with quadrants ----
   if (all(c("HSD3B2","CYP17A1") %in% rownames(L))) {
@@ -16114,7 +16261,7 @@ if (!STEROID_READY) { message("  Skip 10.24-10.31.") } else {
     write.csv(q_df, file.path(SEC10_DIR, "10.27_branchpoint_quadrants.csv"),
               row.names = FALSE)
     
-    pct_shunt <- 100 * mean(q_df$Quadrant[q_df$Group == "tumor"] ==
+    pct_shunt <- 100 * mean(q_df$Quadrant[q_df$Group == "tumour"] ==
                               "Delta5-shunted (low 3bHSD / high lyase)")
     p3c <- ggplot(q_df, aes(x = HSD3B2, y = CYP17A1, colour = Group)) +
       annotate("rect", xmin = -Inf, xmax = hx, ymin = hy, ymax = Inf,
@@ -16155,6 +16302,9 @@ if (!STEROID_READY) { message("  Skip 10.24-10.31.") } else {
          x = NULL, y = expression("Index ("*log[2]*" ratio)")) +
     theme(legend.position = "none")
   show_plot(p3d)
+  strat_panels(d5_df %>% dplyr::mutate(Index = "Delta5 Shunt Index"),
+               "Delta5", "Index", "Delta5 Shunt Index",
+               ylab = "Index (log2 ratio)")
   
   roc_d5 <- tryCatch(pROC::roc(as.integer(is_tum_L), d5, quiet = TRUE),
                      error = function(e) NULL)
@@ -16186,7 +16336,7 @@ if (!STEROID_READY) { message("  Skip 10.24-10.31.") } else {
       dplyr::filter(is.finite(ZR))
     if (nrow(zr_df) >= 6) {
       ct_zr  <- suppressWarnings(cor.test(zr_df$Delta5, zr_df$ZR, method = "spearman"))
-      zr_tum <- zr_df %>% dplyr::filter(Group == "tumor")
+      zr_tum <- zr_df %>% dplyr::filter(Group == "tumour")
       ct_zrt <- if (nrow(zr_tum) >= 6)
         suppressWarnings(cor.test(zr_tum$Delta5, zr_tum$ZR, method = "spearman")) else NULL
       p3e <- ggplot(zr_df, aes(x = Delta5, y = ZR, colour = Group)) +
@@ -16210,7 +16360,7 @@ if (!STEROID_READY) { message("  Skip 10.24-10.31.") } else {
   
   # ---- 10.27f  Delta5 Shunt Index by endocrine phenotype ----
   if ("EndoPhenotype" %in% colnames(d5_df)) {
-    ph_df <- d5_df %>% dplyr::filter(Group == "tumor", !is.na(EndoPhenotype))
+    ph_df <- d5_df %>% dplyr::filter(Group == "tumour", !is.na(EndoPhenotype))
     if (nrow(ph_df) >= 8) {
       kw_ph  <- tryCatch(kruskal.test(Delta5 ~ EndoPhenotype, data = ph_df)$p.value,
                          error = function(e) NA_real_)
@@ -16238,7 +16388,7 @@ if (!STEROID_READY) { message("  Skip 10.24-10.31.") } else {
   # ---- Supplementary companions to Figure 3 (S3) ----------------------------
   # S3a  the two nulls that license "class property, not subgroup marker"
   if (all(c("HSD3B2") %in% rownames(L))) {
-    s3a_df <- d5_df %>% dplyr::filter(Group == "tumor", !is.na(Cluster_CCP))
+    s3a_df <- d5_df %>% dplyr::filter(Group == "tumour", !is.na(Cluster_CCP))
     if (nrow(s3a_df) >= 8) {
       kw_cl <- tryCatch(kruskal.test(Delta5 ~ Cluster_CCP, data = s3a_df)$p.value,
                         error = function(e) NA_real_)
@@ -16298,6 +16448,7 @@ if (!STEROID_READY) { message("  Skip 10.24-10.31.") } else {
          x = NULL, y = expression(log[2]*" abundance")) +
     theme(legend.position = "none", strip.text = element_text(face = "bold"))
   show_plot(p4a)
+  strat_panels(t_long, "Abundance", "Gene", "Terminal corticosteroid enzymes")
   
   # ---- 10.28b  CYP11B2 vs CYP11B1: the loss is paralogue-selective ----
   if (all(c("CYP11B1","CYP11B2") %in% rownames(L))) {
@@ -16330,7 +16481,7 @@ if (!STEROID_READY) { message("  Skip 10.24-10.31.") } else {
   tost_tbl <- lapply(THS_ARM, function(g) {
     v <- as.numeric(L[g, ])
     d <- covar_fig %>% dplyr::mutate(val = v) %>%
-      dplyr::filter(Group == "tumor", Dx3 %in% c("ACC", "ACA"))
+      dplyr::filter(Group == "tumour", Dx3 %in% c("ACC", "ACA"))
     x <- d$val[d$Dx3 == "ACC"]; y <- d$val[d$Dx3 == "ACA"]
     tt <- tost_two_sample(x, y, margin = EQUIV_MARGIN)
     tibble::tibble(Gene = g, n_ACC = sum(is.finite(x)), n_ACA = sum(is.finite(y)),
@@ -16381,7 +16532,7 @@ if (!STEROID_READY) { message("  Skip 10.24-10.31.") } else {
         dplyr::filter(is.finite(Pressure))
       p_sp <- tryCatch(wilcox.test(Pressure ~ Group, data = sp_df)$p.value,
                        error = function(e) NA_real_)
-      ci_sp <- boot_diff_ci(sp_df$Pressure[sp_df$Group == "tumor"],
+      ci_sp <- boot_diff_ci(sp_df$Pressure[sp_df$Group == "tumour"],
                             sp_df$Pressure[sp_df$Group == "control"])
       p4d <- ggplot(sp_df, aes(x = Group, y = Pressure, fill = Group)) +
         geom_violin(alpha = 0.35, linewidth = 0.35) +
@@ -16398,6 +16549,9 @@ if (!STEROID_READY) { message("  Skip 10.24-10.31.") } else {
              x = NULL, y = expression("Substrate pressure ("*log[2]*")")) +
         theme(legend.position = "none")
       show_plot(p4d)
+      strat_panels(sp_df %>% dplyr::mutate(Index = "Substrate pressure"),
+                   "Pressure", "Index", "Substrate pressure on CYP11B1",
+                   ylab = "Substrate pressure (log2)")
       write.csv(sp_df, file.path(SEC10_DIR, "10.28_substrate_pressure.csv"),
                 row.names = FALSE)
     }
@@ -16537,6 +16691,7 @@ if (!STEROID_READY) { message("  Skip 10.24-10.31.") } else {
     labs(x = NULL, y = expression(log[2]*" abundance")) +
     theme(legend.position = "none", strip.text = element_text(face = "bold"))
   show_plot(p5b)
+  strat_panels(d_long, "Abundance", "Gene", "Conjugation and transport proteins")
   
   # ---- 10.29c  Disposal Shift index ----
   ds <- as.numeric(idx_mat["Disposal_Shift", ])
@@ -16561,6 +16716,9 @@ if (!STEROID_READY) { message("  Skip 10.24-10.31.") } else {
            x = NULL, y = "Disposal Shift Index") +
       theme(legend.position = "none")
     show_plot(p5c)
+    strat_panels(ds_df %>% dplyr::mutate(Index = "Disposal Shift Index"),
+                 "Shift", "Index", "Disposal Shift Index",
+                 ylab = "Index (log2 ratio)")
   }
   
   # ---- 10.29d  Delta5 Shunt vs Sulphation: does disposal scale with output? ----
@@ -16569,7 +16727,7 @@ if (!STEROID_READY) { message("  Skip 10.24-10.31.") } else {
   if (nrow(sc_df) >= 8) {
     ct_all_s <- suppressWarnings(cor.test(sc_df$Delta5_Shunt_Index,
                                           sc_df$Sulphation_Index, method = "spearman"))
-    sc_t <- sc_df %>% dplyr::filter(Group == "tumor")
+    sc_t <- sc_df %>% dplyr::filter(Group == "tumour")
     ct_t_s <- if (nrow(sc_t) >= 6)
       suppressWarnings(cor.test(sc_t$Delta5_Shunt_Index, sc_t$Sulphation_Index,
                                 method = "spearman")) else NULL
@@ -16632,6 +16790,7 @@ if (!STEROID_READY) { message("  Skip 10.24-10.31.") } else {
            x = NULL, y = expression(log[2]*" abundance")) +
       theme(legend.position = "none", strip.text = element_text(face = "bold"))
     show_plot(p5e)
+    strat_panels(bile_long, "Abundance", "Gene", "Bile-acid / 5-beta arm")
   }
   
   
@@ -16775,8 +16934,6 @@ if (!STEROID_READY) { message("  Skip 10.24-10.31.") } else {
     "17-hydroxylase / 17,20-lyase", "up",             "CYP17A1;CYB5A",                 "up",
     "Delta5-steroid output",        "up",             "Delta5_Shunt_Index",            "up",
     "Corticosterone metabolites",   "down",           "CYP11B2",                       "down",
-    "21-hydroxylase",               "down",           "CYP21A2",                       "down",
-    "5alpha-reductase",             "up",             "SRD5A1;SRD5A2",                 "up",
     "11-hydroxylase (THS)",         "down",           "CYP11B1",                       "down",
     "Sulphation",                   "not measurable", "SULT2A1;PAPSS2",                "up",
     "Cholesterol supply",           "not measurable", "Supply_Index",                  "up",
@@ -16825,35 +16982,84 @@ if (!STEROID_READY) { message("  Skip 10.24-10.31.") } else {
                             dplyr::select(Step, Urine_direction, Observed_proteome, proteome_log2FC, Verdict) %>%
                             dplyr::mutate(proteome_log2FC = signif(proteome_log2FC, 3))), row.names = FALSE)
   
+  # Direction is shown as an arrow and fill carries the verdict: green where
+  # the platforms agree, red where they do not.
+  #
+  # The arrows are drawn as GEOMETRY (geom_segment with an arrow head), not as
+  # text glyphs. Three reasons, each of which was a defect in the earlier
+  # version:
+  #   - the default pdf() device does not embed the Unicode arrow glyphs
+  #     (U+2191/U+2193), so an exported PDF showed empty boxes;
+  #   - glyph vertical bearings differ between the up and down characters, so
+  #     text arrows did not sit at the same optical centre of their tile;
+  #   - a drawn arrow can take a colour chosen per tile, which a single
+  #     geom_text colour could not.
+  # Arrow colour is now set by fill luminance: white on the saturated verdict
+  # fills, dark grey on the pale "not assessable" fills, where a white arrow
+  # was previously almost invisible.
+  
+  VERDICT_FILL <- c(concordant = "#1B7837", DISCORDANT = "#B2182B",
+                    `proteomics-only` = "grey88", partial = "#FDBF6F",
+                    `not testable` = "grey92")
+  DARK_FILL <- c("concordant", "DISCORDANT", "partial")   # need a light arrow
+  
   conc_long <- conc_tbl %>%
     dplyr::mutate(Step = factor(Step, levels = rev(conc_spec$Step))) %>%
     tidyr::pivot_longer(c(Urine_direction, Observed_proteome),
                         names_to = "Platform", values_to = "Direction") %>%
-    dplyr::mutate(Platform = dplyr::recode(Platform,
-                                           Urine_direction = "Urinary metabolome",
-                                           Observed_proteome = "Tissue proteome"),
-                  Platform = factor(Platform,
-                                    levels = c("Urinary metabolome", "Tissue proteome")))
+    dplyr::mutate(
+      Platform = dplyr::recode(Platform,
+                               Urine_direction   = "Urinary metabolome",
+                               Observed_proteome = "Tissue proteome"),
+      Platform = factor(Platform,
+                        levels = c("Urinary metabolome", "Tissue proteome")),
+      Fill = dplyr::if_else(Direction %in% c("not measurable", "not measured",
+                                             "not detected"),
+                            "proteomics-only", Verdict))
   
-  p6e <- ggplot(conc_long, aes(x = Platform, y = Step, fill = Direction)) +
+  # numeric tile centres, so each arrow is drawn symmetrically about its tile
+  AR <- 0.30                      # half-length of the arrow, in tile units
+  arrows_df <- conc_long %>%
+    dplyr::filter(Direction %in% c("up", "down", "unchanged")) %>%
+    dplyr::mutate(
+      xc = as.integer(Platform),
+      yc = as.integer(Step),
+      y0 = dplyr::case_when(Direction == "up" ~ yc - AR,
+                            Direction == "down" ~ yc + AR,
+                            TRUE ~ yc),
+      y1 = dplyr::case_when(Direction == "up" ~ yc + AR,
+                            Direction == "down" ~ yc - AR,
+                            TRUE ~ yc),
+      x0 = dplyr::if_else(Direction == "unchanged", xc - AR, xc),
+      x1 = dplyr::if_else(Direction == "unchanged", xc + AR, xc),
+      arrow_col = dplyr::if_else(Fill %in% DARK_FILL, "white", "grey25"))
+  
+  p6e <- ggplot(conc_long, aes(x = Platform, y = Step, fill = Fill)) +
     geom_tile(colour = "white", linewidth = 1.1) +
-    geom_text(data = conc_tbl %>%
-                dplyr::mutate(Step = factor(Step, levels = rev(conc_spec$Step))),
-              aes(x = 2.72, y = Step, label = Verdict),
-              inherit.aes = FALSE, hjust = 0, size = 2.9,
-              colour = ifelse(conc_tbl$Verdict == "DISCORDANT", "firebrick", "grey25")) +
-    scale_fill_manual(values = c(up = "#B2182B", down = "#2166AC",
-                                 unchanged = "grey80",
-                                 `not measurable` = "grey93",
-                                 `not measured` = "grey93",
-                                 `not detected` = "grey93")) +
-    coord_cartesian(xlim = c(0.5, 4.4), clip = "off") +
+    geom_segment(
+      data = arrows_df %>% dplyr::filter(Direction != "unchanged"),
+      aes(x = x0, xend = x1, y = y0, yend = y1, colour = arrow_col),
+      inherit.aes = FALSE, linewidth = 0.6, lineend = "butt",
+      arrow = grid::arrow(length = grid::unit(0.11, "cm"), angle = 22,
+                          type = "open")) +
+    geom_segment(
+      data = arrows_df %>% dplyr::filter(Direction == "unchanged"),
+      aes(x = x0, xend = x1, y = y0, yend = y1, colour = arrow_col),
+      inherit.aes = FALSE, linewidth = 0.6, lineend = "round") +
+    scale_colour_identity() +
+    scale_fill_manual(values = VERDICT_FILL, name = NULL,
+                      breaks = c("concordant", "DISCORDANT", "proteomics-only"),
+                      labels = c("concordant", "discordant",
+                                 "not assessable in urine")) +
     theme_minimal() +
     labs(title = "Concordance with the independent urinary metabolome",
-         subtitle = "MET cohort (Wudy 2025), 46 pACT vs 145 controls — orthogonal validation, not matched samples",
-         x = NULL, y = NULL, fill = "Direction") +
+         subtitle = paste0("MET cohort (Wudy 2025), 46 pACT vs 145 controls \u2014 ",
+                           "orthogonal validation, not matched samples.\n",
+                           "Arrow up, increased in tumour; arrow down, decreased; ",
+                           "grey, step not resolvable by a hydrolysing urinary workflow"),
+         x = NULL, y = NULL) +
     theme(panel.grid = element_blank(),
-          plot.margin = ggplot2::margin(6, 90, 6, 6))   # qualified: randomForest masks margin()
+          axis.text.y = element_text(size = 9))
   show_plot(p6e)
   
   
@@ -16869,9 +17075,10 @@ if (!STEROID_READY) { message("  Skip 10.24-10.31.") } else {
   message("  No image files were written; page back through the Plots pane.")
   
   message("\n", strrep("=", 62))
-  message("  SECTIONS 10.24-10.30 COMPLETE")
+  message("  SECTION 10, PART G COMPLETE (10.24-10.31)")
   message(strrep("=", 62))
-  message("  Panels created: ", length(FIG))
+  # (the FIG panel container was removed when Part G was simplified to draw
+  #  straight to the graphics device, so there is no panel count to report)
   message("")
   message("  Three results to inspect BEFORE writing the manuscript text:")
   message("   1. Figure 6B integration verdict — one programme, or several axes?")
@@ -17702,13 +17909,13 @@ if (exists("REPLICATE_GROUPS") && exists("pheno_a")) {
     
     .stats <- function(sel) {
       g <- grp[sel]; m <- mat[, sel, drop = FALSE]
-      if (!all(c("tumor", "control") %in% g)) return(NULL)
+      if (!all(c("tumour", "control") %in% g)) return(NULL)
       tibble::tibble(
         Protein = rownames(m),
-        fc = rowMeans(m[, g == "tumor",   drop = FALSE], na.rm = TRUE) -
+        fc = rowMeans(m[, g == "tumour",   drop = FALSE], na.rm = TRUE) -
           rowMeans(m[, g == "control", drop = FALSE], na.rm = TRUE),
         p  = apply(m, 1, function(v) tryCatch(
-          wilcox.test(v[g == "tumor"], v[g == "control"])$p.value,
+          wilcox.test(v[g == "tumour"], v[g == "control"])$p.value,
           error = function(e) NA_real_)))
     }
     a <- .stats(ok); b <- .stats(keep_red)
@@ -17837,16 +18044,16 @@ message("  specimens            : ", nrow(sample_tbl))
 print(table(sample_tbl$Group, useNA = "ifany"))
 if ("Dx3" %in% colnames(sample_tbl)) {
   message("  tumours by diagnosis :")
-  print(table(sample_tbl$Dx3[sample_tbl$Group == "tumor"], useNA = "ifany"))
+  print(table(sample_tbl$Dx3[sample_tbl$Group == "tumour"], useNA = "ifany"))
 }
-n_tum <- sum(sample_tbl$Group == "tumor", na.rm = TRUE)
-n_pat_naive <- dplyr::n_distinct(sample_tbl$ID_patient[sample_tbl$Group == "tumor"])
-n_pat_eff   <- dplyr::n_distinct(sample_tbl$Patient_effective[sample_tbl$Group == "tumor"])
+n_tum <- sum(sample_tbl$Group == "tumour", na.rm = TRUE)
+n_pat_naive <- dplyr::n_distinct(sample_tbl$ID_patient[sample_tbl$Group == "tumour"])
+n_pat_eff   <- dplyr::n_distinct(sample_tbl$Patient_effective[sample_tbl$Group == "tumour"])
 message("  tumour specimens     : ", n_tum)
 message("  patients by ID_patient alone : ", n_pat_naive)
 message("  patients after grouping      : ", n_pat_eff,
         "   <- use this figure when reporting patient numbers")
 message("  specimens from a patient contributing >1: ",
-        sum(sample_tbl$MultipleSamplesPerPatient & sample_tbl$Group == "tumor"))
+        sum(sample_tbl$MultipleSamplesPerPatient & sample_tbl$Group == "tumour"))
 message("\n  written: ", csv_path)
 message(strrep("=", 62))
