@@ -1,0 +1,19 @@
+{
+  "title": "pACT proteomics pipeline",
+  "upload_type": "software",
+  "description": "<p>R analysis pipeline for mass-spectrometry proteomics of paediatric adrenocortical tumours (pACT) and adjacent non-tumour adrenal cortex, from the DIA-NN protein-group matrix to every figure panel and supplementary table, including the steroid-metabolising enzyme analyses. The repository history contains each saved version of the script from February to October 2026. No data are included.</p>",
+  "creators": [
+    {
+      "name": "Claus, Rainer",
+      "affiliation": "Universitätsklinikum Augsburg"
+    }
+  ],
+  "license": "MIT",
+  "keywords": [
+    "proteomics",
+    "adrenocortical tumour",
+    "paediatric oncology",
+    "steroidogenesis",
+    "R"
+  ]
+}

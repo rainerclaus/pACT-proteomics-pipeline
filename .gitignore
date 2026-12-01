@@ -1,0 +1,19 @@
+# Data and results are never committed: the inputs contain patient-level data.
+*.csv
+*.tsv
+*.txt
+*.xlsx
+*.xls
+*.rds
+*.RData
+*.rda
+data/
+sample_information/
+results*/
+CCP_*/
+
+# R and editor files
+.Rhistory
+.Rproj.user/
+*.Rproj
+.DS_Store

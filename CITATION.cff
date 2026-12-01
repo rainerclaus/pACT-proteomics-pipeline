@@ -1,0 +1,22 @@
+cff-version: 1.2.0
+message: "If you use this code, please cite it as below, together with the associated publications."
+type: software
+title: "pACT proteomics pipeline"
+abstract: >-
+  R analysis pipeline for mass-spectrometry proteomics of paediatric
+  adrenocortical tumours and adjacent non-tumour adrenal cortex, from the
+  DIA-NN protein-group matrix to every figure panel, including the
+  steroid-metabolising enzyme analyses.
+authors:
+  - family-names: Claus
+    given-names: Rainer
+    affiliation: "Universitätsklinikum Augsburg"
+version: 1.0.0
+date-released: 2026-12-01
+license: MIT
+keywords:
+  - proteomics
+  - adrenocortical tumour
+  - paediatric oncology
+  - steroidogenesis
+  - R
