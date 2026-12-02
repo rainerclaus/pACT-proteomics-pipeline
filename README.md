@@ -91,27 +91,27 @@ altered.
 Three versions from 19 March 2026 were saved mid-edit and do not parse in R;
 they are kept as saved.
 
-| Date | Tag | Original file name | Summary |
+| Date | Version | Original file name | Summary |
 |---|---|---|---|
-| 2026-02-14 | v0.1.0 | `14-02-2026_proteomics_clean_and_commented.R` | Initial pipeline, Sections 0–8 |
-| 2026-02-22 | | `22-02-2026_proteomics_clean_and_commented_extensive_documentation.R` | Extensive documentation; Sections 9 and 10 added |
-| 2026-02-24 | | `24-02-2026_proteomics_clean_and_commented_extensive_documentation.R` | Streamlined variant without Section 10 and convergence scoring |
-| 2026-03-19 | | `19-03-2026_proteomics_clean_and_commented_fixed.R` | Convergence scoring restored; actionable targets (does not parse) |
-| 2026-03-19 | | `19-03-2026_proteomics_clean_and_commented_fixed_rev.R` | Whitespace only (does not parse) |
-| 2026-03-19 | | `19-03-2026_proteomics_clean_and_commented_fixed_BE_control_terminology_rev.R` | Figure labels "Control" / "Tumour" (does not parse) |
-| 2026-03-19 | | `19-03-2026_Section10_steroid_enzymes.R` | Standalone Section 10 module |
-| 2026-03-20 | v0.2.0 | `20-03-2026_proteomics_Section1-10_clean_and_commented.R` | Section 10 merged into the pipeline |
-| 2026-06-17 | | `17-06-2026_proteomics_Section1-10_clean_and_commented.R` | Expert-concordance scoring; the THS gap (10.23.10–12) |
-| 2026-06-17 | | `17-06-2026_proteomics_Section1-10_clean_and_commented_postSAW.R` | Fixes from expert review |
-| 2026-06-18 | | `18-06-2026_proteomics_Section1-11.R` | Section 11 (DLK1) added |
-| 2026-06-19 | | `19-06-2026_proteomics_Section1-11_with_inventory.R` | Output folders per section; script inventory |
-| 2026-06-20 | v0.3.0 | `20-06-2026_proteomics_Section1-11_complementary.R` | Section 11 rebuilt |
-| 2026-06-20 | | `20-06-2026_proteomics_Section1-11_complementary_fixed.R` | Graphics-device robustness |
-| 2026-08-06 | v0.4.0 | `30-07-2026_proteomics_Section1-11_complementary_fixed.R` | "Control" terminology; Section 10 audit; subtype comparison; urine metabolome removed |
-| 2026-08-06 | | `30-07-2026_proteomics_Section1-11_complementary_fixed_including_duplicate_analyses.R` | Replicate concordance (10.32–10.34) |
-| 2026-08-29 | | `29-08-2026_proteomics_Section1-11_complementary_fixed_including_duplicate_analyses.R` | Section 11 removed; replicate classes re-annotated |
-| 2026-10-01 | | `01-10-2026_proteomics_Section1-11_complementary_fixed_including_duplicate_analyses.R` | Version used for the manuscript figures |
-| 2026-12-01 | v1.0.0 | — | Documentation, citation metadata, licence |
+| 2026-02-14 | [`d3f490d`](https://github.com/rainerclaus/pACT-proteomics-pipeline/commit/d3f490da7cc226c0d7e4276adef890ff343df805) | `14-02-2026_proteomics_clean_and_commented.R` | Initial pipeline, Sections 0–8 |
+| 2026-02-22 | [`0e2e4c4`](https://github.com/rainerclaus/pACT-proteomics-pipeline/commit/0e2e4c4de857c9cb57f663cecbdb33bfedf7e22c) | `22-02-2026_proteomics_clean_and_commented_extensive_documentation.R` | Extensive documentation; Sections 9 and 10 added |
+| 2026-02-24 | [`34453f7`](https://github.com/rainerclaus/pACT-proteomics-pipeline/commit/34453f7ea49fde1f857272bc85e62a118ed2224d) | `24-02-2026_proteomics_clean_and_commented_extensive_documentation.R` | Streamlined variant without Section 10 and convergence scoring |
+| 2026-03-19 | [`b54a68e`](https://github.com/rainerclaus/pACT-proteomics-pipeline/commit/b54a68e1ee660389f47a863adbaee3c3e5e1300e) | `19-03-2026_proteomics_clean_and_commented_fixed.R` | Convergence scoring restored; actionable targets (does not parse) |
+| 2026-03-19 | [`853dadb`](https://github.com/rainerclaus/pACT-proteomics-pipeline/commit/853dadb721902cbb57d3d2cbba3ba027311e3652) | `19-03-2026_proteomics_clean_and_commented_fixed_rev.R` | Whitespace only (does not parse) |
+| 2026-03-19 | [`30652db`](https://github.com/rainerclaus/pACT-proteomics-pipeline/commit/30652db350626b8c016093c201b758450643f978) | `19-03-2026_proteomics_clean_and_commented_fixed_BE_control_terminology_rev.R` | Figure labels "Control" / "Tumour" (does not parse) |
+| 2026-03-19 | [`3cf627e`](https://github.com/rainerclaus/pACT-proteomics-pipeline/commit/3cf627ebfd5ff3cdf67327062fd13124bfd7b889) | `19-03-2026_Section10_steroid_enzymes.R` | Standalone Section 10 module |
+| 2026-03-20 | [`aec576d`](https://github.com/rainerclaus/pACT-proteomics-pipeline/commit/aec576d35f7e43a29c4da4d2d54c8f1bd4237c66) | `20-03-2026_proteomics_Section1-10_clean_and_commented.R` | Section 10 merged into the pipeline |
+| 2026-06-17 | [`1ba089d`](https://github.com/rainerclaus/pACT-proteomics-pipeline/commit/1ba089d22092f06b213d932fd78c67fc40f79196) | `17-06-2026_proteomics_Section1-10_clean_and_commented.R` | Expert-concordance scoring; the THS gap (10.23.10–12) |
+| 2026-06-17 | [`7c42d25`](https://github.com/rainerclaus/pACT-proteomics-pipeline/commit/7c42d25822186ef7adb2ee344abd4693b7e33a67) | `17-06-2026_proteomics_Section1-10_clean_and_commented_postSAW.R` | Fixes from expert review |
+| 2026-06-18 | [`b4f1ce6`](https://github.com/rainerclaus/pACT-proteomics-pipeline/commit/b4f1ce64810c1e1461a590ab07bb8cf706132417) | `18-06-2026_proteomics_Section1-11.R` | Section 11 (DLK1) added |
+| 2026-06-19 | [`49082eb`](https://github.com/rainerclaus/pACT-proteomics-pipeline/commit/49082ebe54c0c0632e68a3910ffda5859f36f05e) | `19-06-2026_proteomics_Section1-11_with_inventory.R` | Output folders per section; script inventory |
+| 2026-06-20 | [`b910143`](https://github.com/rainerclaus/pACT-proteomics-pipeline/commit/b91014365a12c845c861970283581443b6f14fea) | `20-06-2026_proteomics_Section1-11_complementary.R` | Section 11 rebuilt |
+| 2026-06-20 | [`69faa76`](https://github.com/rainerclaus/pACT-proteomics-pipeline/commit/69faa76a27e3cfd9999de37412858a03c0b3f9a9) | `20-06-2026_proteomics_Section1-11_complementary_fixed.R` | Graphics-device robustness |
+| 2026-08-06 | [`ea71403`](https://github.com/rainerclaus/pACT-proteomics-pipeline/commit/ea71403c56ef79a1a63b8c89967cca8b5a65e9cf) | `30-07-2026_proteomics_Section1-11_complementary_fixed.R` | "Control" terminology; Section 10 audit; subtype comparison; urine metabolome removed |
+| 2026-08-06 | [`1c295ee`](https://github.com/rainerclaus/pACT-proteomics-pipeline/commit/1c295eec13d8ddc7da4ed6485979dee8258feebe) | `30-07-2026_proteomics_Section1-11_complementary_fixed_including_duplicate_analyses.R` | Replicate concordance (10.32–10.34) |
+| 2026-08-29 | [`3d4f992`](https://github.com/rainerclaus/pACT-proteomics-pipeline/commit/3d4f9926df2763bbeeed07fc27f77e3da2e6d02b) | `29-08-2026_proteomics_Section1-11_complementary_fixed_including_duplicate_analyses.R` | Section 11 removed; replicate classes re-annotated |
+| 2026-10-01 | [`dcc4f4a`](https://github.com/rainerclaus/pACT-proteomics-pipeline/commit/dcc4f4abfd8439511f32cbc451a7338fdc367090) | `01-10-2026_proteomics_Section1-11_complementary_fixed_including_duplicate_analyses.R` | Version used for the manuscript figures |
+| 2026-12-01 | v1.0.0 (release) | — | Documentation, citation metadata, licence |
 
 The two files named 30-07-2026 contain changes recorded up to 6 August 2026 and
 are dated accordingly. A second copy of the
